@@ -44,6 +44,13 @@ struct WallpaperTarget: Identifiable {
     var editable: Bool { !missing && !creatable && WallpaperStorage.validSize(width: width, height: height) }
     var creatable: Bool { raw["create"] as? Bool == true }
     var status: String { raw["status"] as? String ?? (editable ? "可替换" : "暂时无法读取，请重新查找") }
+    var cacheColor: String? {
+        let prefix = "carwallpaper"
+        let filename = name.lowercased()
+        guard filename.range(of: #"^carwallpaper[a-z0-9]+-(dark|light)-[0-9]+\.cpbitmap$"#,
+                             options: .regularExpression) != nil else { return nil }
+        return filename.dropFirst(prefix.count).split(separator: "-").first.map(String.init)
+    }
 }
 
 @MainActor
@@ -114,9 +121,13 @@ final class WorkshopModel: ObservableObject {
         if group.isEmpty { return "当前安装缺少 App Group，请使用提供 App Group 的签名方式重新安装。" }
         return "App Group 已声明，但系统未返回对应容器，请检查签名配置。"
     }
+    let requiredCacheColors = 6
+    var cacheColorCount: Int { Set(targets.filter(\.editable).compactMap(\.cacheColor)).count }
+    var hasRequiredCacheColors: Bool { cacheColorCount >= requiredCacheColors }
+
     var carPlayReady: Bool {
         guard !selfChecking, selfCheckDate != nil, selfCheckResult?["ok"] as? Bool == true,
-              hasAccessBackend, targets.count == 12, targets.allSatisfy(\.editable) else { return false }
+              hasAccessBackend, hasRequiredCacheColors else { return false }
         let evidence = selfCheckResult?["evidence"] as? [String: Any]
         let cache = evidence?["mappedCache"] as? [String: Any]
         return cache?["listingSucceeded"] as? Bool == true

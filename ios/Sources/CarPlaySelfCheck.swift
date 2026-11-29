@@ -19,7 +19,7 @@ struct CarPlayStatusCard: View {
                 Label(status, systemImage: ready ? "checkmark.circle.fill" : "circle.dotted")
                     .font(.caption.weight(.semibold)).foregroundStyle(ready ? .green : CanvasTheme.accent)
             }
-            Text(model.selfChecking ? "正在检查车机壁纸环境…" : ready ? "已找到 12 张壁纸，可以选择并应用。" : model.selfCheckDate == nil ? "首次使用，请先检查车机壁纸环境。" : "点击自检，查看需要完成的准备。")
+            Text(model.selfChecking ? "正在检查车机壁纸环境…" : ready ? "已找到 \(model.cacheColorCount) 种颜色的缓存壁纸，可以选择并应用。" : model.selfCheckDate == nil ? "首次使用，请先检查车机壁纸环境。" : "点击自检，查看需要完成的准备。")
                 .font(.subheadline).foregroundStyle(.secondary)
             HStack {
                 Button { showCheck = true } label: { Label("CarPlay 自检", systemImage: "waveform.path.ecg") }
@@ -49,6 +49,11 @@ struct CarPlaySelfCheckView: View {
     private var checked: Bool { model.selfCheckDate != nil && !model.selfChecking }
     private var readable: Bool { mapped["listingSucceeded"] as? Bool == true }
     private var count: Int { model.targets.filter(\.editable).count }
+    private var cacheDetail: String {
+        guard checked else { return "等待检索" }
+        let summary = "已检索到\(model.cacheColorCount)种颜色"
+        return model.hasRequiredCacheColors ? summary : summary + "，请到车机上点击生成缓存"
+    }
     private var ready: Bool { model.carPlayReady }
     var body: some View {
         NavigationStack {
@@ -63,12 +68,13 @@ struct CarPlaySelfCheckView: View {
                         row("App Group", detail: model.kernelBackendCandidate ? "17.0–17.7.x / 18.0–18.7.1 内核方案不要求带组" : model.appGroupStatus, good: model.kernelBackendCandidate || (!model.group.isEmpty && FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: model.group) != nil))
                         row("实际访问权限", detail: checked ? readable ? "目标壁纸目录可列出" : "尚未确认可读取目标壁纸目录" : "等待检索", good: checked ? readable : nil)
                         row("CarPlay 容器", detail: checked ? model.root.isEmpty ? "未定位，请重新检测" : "已定位并确认身份" : "等待检索", good: checked ? !model.root.isEmpty : nil)
-                        row("壁纸缓存", detail: checked ? "已检索到缓存 \(count) 张" : "等待检索", good: checked ? count > 0 : nil)
+                        row("壁纸缓存", detail: cacheDetail,
+                            good: checked ? model.hasRequiredCacheColors : nil)
                     }.background(Color.white, in: RoundedRectangle(cornerRadius: 20))
-                    if checked && !ready && count == 0 {
+                    if checked && !ready && !model.hasRequiredCacheColors {
                         VStack(alignment: .leading, spacing: 10) {
                             Label("下一步", systemImage: "arrow.right.circle").font(.headline)
-                            Text((result["message"] as? String).flatMap { result["ok"] as? Bool == false ? $0 : nil } ?? (!supported ? "当前系统不在支持范围内。27.3 仅支持 beta 1（24C5037i）。" : !model.hasAccessBackend ? "当前安装没有提供 App Group，请使用支持 App Group 的方式重新签名安装。" : !readable || count == 0 ? "请连接 CarPlay，在车机设置中切换一次系统壁纸，然后返回重新检测。若仍失败，请到设置页生成诊断报告。" : "已检索到壁纸缓存。连接车机后可确认显示效果。"))
+                            Text((result["message"] as? String).flatMap { result["ok"] as? Bool == false ? $0 : nil } ?? (!supported ? "当前系统不在支持范围内。27.3 仅支持 beta 1（24C5037i）。" : !model.hasAccessBackend ? "当前安装没有提供 App Group，请使用支持 App Group 的方式重新签名安装。" : "请连接 CarPlay，在车机设置中切换不同颜色的系统壁纸，再返回重新检测。"))
                                 .font(.subheadline).foregroundStyle(.secondary)
                             if model.hasAccessBackend && count == 0 {
                                 Button("继续定位容器") { model.scan(deep: true) }.disabled(model.busy)
