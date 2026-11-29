@@ -1079,6 +1079,7 @@ private struct CacheDetailView: View {
                     }
                     .interactiveDismissDisabled(sharing)
                 }
+                .presentationDetents([.medium])
             }
     }
 
