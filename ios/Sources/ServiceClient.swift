@@ -121,18 +121,42 @@ actor ServiceClient {
         guard ServiceGate.enabled else { return false }
         guard let preview = try? Data(contentsOf: entry.preview), !preview.isEmpty,
               let original = try? Data(contentsOf: entry.originalImage), !original.isEmpty else { return false }
+        guard await uploadShare(id: entry.id, width: entry.width, height: entry.height,
+                                preview: preview, original: original, title: title,
+                                description: description, author: author) else { return false }
+        var sharedIDs = Set(UserDefaults.standard.string(forKey: "CarVistaSharedHistory")?.split(separator: "|").map(String.init) ?? [])
+        sharedIDs.insert(entry.id.uuidString)
+        UserDefaults.standard.set(sharedIDs.sorted().joined(separator: "|"), forKey: "CarVistaSharedHistory")
+        return true
+    }
+
+    func submitCacheShare(_ image: UIImage, id: UUID, title: String, description: String, author: String) async -> Bool {
+        guard ServiceGate.enabled, let pixels = image.cgImage else { return false }
+        let ratio = min(1, 512 / max(image.size.width, image.size.height))
+        let size = CGSize(width: max(1, image.size.width * ratio), height: max(1, image.size.height * ratio))
+        let thumbnail = UIGraphicsImageRenderer(size: size, format: WallpaperRenderer.format()).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let preview = thumbnail.jpegData(compressionQuality: 0.88),
+              let original = image.pngData() else { return false }
+        return await uploadShare(id: id, width: pixels.width, height: pixels.height, preview: preview,
+                                 original: original, title: title, description: description, author: author)
+    }
+
+    private func uploadShare(id: UUID, width: Int, height: Int, preview: Data, original: Data,
+                             title: String, description: String, author: String) async -> Bool {
         guard let token = await ensureToken() else { return false }
         let boundary = "CarVista\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
         var body = Data()
         func field(_ name: String, _ value: String) {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
         }
-        field("id", entry.id.uuidString)
+        field("id", id.uuidString)
         field("title", title)
         field("description", String(description.prefix(200)))
         field("author", String(author.prefix(60)))
-        field("width", String(entry.width))
-        field("height", String(entry.height))
+        field("width", String(width))
+        field("height", String(height))
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"preview\"; filename=\"preview.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8))
         body.append(preview)
         body.append(Data("\r\n--\(boundary)\r\nContent-Disposition: form-data; name=\"original\"; filename=\"original.png\"\r\nContent-Type: image/png\r\n\r\n".utf8))
@@ -146,9 +170,6 @@ actor ServiceClient {
         do {
             let (_, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return false }
-            var sharedIDs = Set(UserDefaults.standard.string(forKey: "CarVistaSharedHistory")?.split(separator: "|").map(String.init) ?? [])
-            sharedIDs.insert(entry.id.uuidString)
-            UserDefaults.standard.set(sharedIDs.sorted().joined(separator: "|"), forKey: "CarVistaSharedHistory")
             return true
         } catch { return false }
     }

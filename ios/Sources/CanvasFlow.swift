@@ -460,14 +460,7 @@ struct WallpaperDetailView: View {
             .sheet(isPresented: $shareDraft) {
                 NavigationStack {
                     Form {
-                        Section("作者") { TextField("作者，可以留空", text: $shareAuthor) }
-                        Section("壁纸名称") { TextField("壁纸名称", text: $shareTitle) }
-                        Section {
-                            TextField("写一段介绍，可以留空", text: $shareText, axis: .vertical)
-                                .lineLimit(3...6)
-                        } footer: {
-                            Text("介绍会显示在图库的共享分类里。")
-                        }
+                        GalleryShareFields(author: $shareAuthor, title: $shareTitle, description: $shareText)
                         if editingShare {
                             Section {
                                 Button(role: .destructive) { confirmingUnshare = true } label: {
@@ -1006,10 +999,38 @@ struct CacheBrowserView: View {
     }
 }
 
+private struct GalleryShareFields: View {
+    @Binding var author: String
+    @Binding var title: String
+    @Binding var description: String
+
+    var body: some View {
+        Section("作者") { TextField("作者，可以留空", text: $author) }
+        Section("壁纸名称") { TextField("壁纸名称", text: $title) }
+        Section {
+            TextField("写一段介绍，可以留空", text: $description, axis: .vertical)
+                .lineLimit(3...6)
+        } footer: {
+            Text("介绍会显示在图库的共享分类里。")
+        }
+    }
+}
+
 private struct CacheDetailView: View {
     let target: WallpaperTarget
     @State private var preview: UIImage?
     @State private var loading = true
+    @State private var shareID = UUID()
+    @State private var showShare = false
+    @State private var sharing = false
+    @State private var shared = false
+    @State private var shareFailed = false
+    @State private var shareTitle = ""
+    @State private var shareAuthor = ""
+    @State private var shareDescription = ""
+
+    private var trimmedTitle: String { shareTitle.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     var body: some View {
         List {
             Section {
@@ -1018,10 +1039,63 @@ private struct CacheDetailView: View {
                 else { ContentUnavailableView("暂时无法预览", systemImage: "photo") }
                 Text("\(target.mode) · \(target.width) × \(target.height)")
             }
-            Section { NavigationLink("从我的壁纸选择") { CanvasHistoryView() }; NavigationLink("制作新壁纸") { ComposeWallpaperView() } }
+            Section {
+                Button {
+                    if shareTitle.isEmpty { shareTitle = URL(fileURLWithPath: target.name).deletingPathExtension().lastPathComponent }
+                    shareFailed = false
+                    showShare = true
+                } label: {
+                    Label("共享到图库", systemImage: "square.and.arrow.up")
+                }
+                .disabled(preview == nil || sharing || shared)
+                if shared {
+                    Text("已共享到图库的「精选壁纸」。").font(.footnote).foregroundStyle(.secondary)
+                }
+                NavigationLink("从我的壁纸选择") { CanvasHistoryView() }
+                NavigationLink("制作新壁纸") { ComposeWallpaperView() }
+            }
             Section { DisclosureGroup("文件信息") { Text(target.name).font(.caption); Text(target.id).font(.caption).textSelection(.enabled) } }
         }.navigationTitle("缓存预览").navigationBarTitleDisplayMode(.inline)
             .task { preview = await Task.detached { CCEngine.preview(target.id) }.value; loading = false }
+            .sheet(isPresented: $showShare) {
+                NavigationStack {
+                    Form {
+                        GalleryShareFields(author: $shareAuthor, title: $shareTitle, description: $shareDescription)
+                            .disabled(sharing)
+                        if sharing { ProgressView("正在共享…") }
+                        if shareFailed {
+                            Text("共享失败，请稍后重试。").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .navigationTitle("共享壁纸到图库")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("取消") { showShare = false }.disabled(sharing)
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("共享", action: share).disabled(sharing || trimmedTitle.isEmpty)
+                        }
+                    }
+                    .interactiveDismissDisabled(sharing)
+                }
+            }
+    }
+
+    private func share() {
+        guard let preview, !sharing, !trimmedTitle.isEmpty else { return }
+        sharing = true
+        shareFailed = false
+        let title = trimmedTitle
+        let author = shareAuthor.trimmingCharacters(in: .whitespacesAndNewlines)
+        let description = shareDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            shared = await ServiceClient.shared.submitCacheShare(preview, id: shareID, title: title,
+                                                                 description: description, author: author)
+            sharing = false
+            shareFailed = !shared
+            if shared { showShare = false }
+        }
     }
 }
 
