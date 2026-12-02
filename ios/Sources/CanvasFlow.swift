@@ -637,19 +637,25 @@ private func targetFamilies(_ targets: [WallpaperTarget]) -> [TargetFamily] {
 }
 
 struct ApplyWallpaperView: View {
+    private struct Replacement: Identifiable {
+        let id = UUID()
+        let name: String
+        let targets: [WallpaperTarget]
+
+        var createsCache: Bool { targets.contains(where: \.creatable) }
+    }
+
     @EnvironmentObject var model: WorkshopModel
     @Environment(\.dismiss) private var dismiss
     let entries: [SavedWallpaper]
-    @State private var selected: [WallpaperTarget] = []
     @State private var repairTargets: [WallpaperTarget] = []
     @State private var confirmRepair = false
-    @State private var confirmation = false
-    @State private var confirmedReplacement = false
+    @State private var confirmation: Replacement?
+    @State private var confirmedReplacement: Replacement?
     @State private var showRestart = false
     @StateObject private var restartController = RespringController()
     @State private var restartMessage = ""
     @State private var failureMessage: String?
-    @State private var targetName = ""
     private var modes: Set<String> { Set(entries.map(\.mode)) }
     var body: some View {
         List {
@@ -707,25 +713,29 @@ struct ApplyWallpaperView: View {
             }
             .modifier(CarPlayRestartPrompt(isPresented: $showRestart, controller: restartController,
                                           message: restartMessage))
-            .sheet(isPresented: $confirmation, onDismiss: applyConfirmedReplacement) {
+            .sheet(item: $confirmation, onDismiss: applyConfirmedReplacement) { replacement in
                 NavigationStack {
                     List {
-                        if let entry = entries.first, let image = UIImage(contentsOfFile: entry.preview.path) {
+                        let mode = replacement.targets.first?.mode
+                        if let entry = entries.first(where: { $0.mode == mode }) ?? entries.first,
+                           let image = UIImage(contentsOfFile: entry.preview.path) {
                             Section("新壁纸") { ApplyImagePreview(image: image, height: 150) }
                         }
-                        Section(selected.contains(where: \.creatable) ? "将写入「\(targetName)」" : "将替换「\(targetName)」") {
-                            if let target = selected.first(where: \.editable) { ApplyTargetPreview(target: target, height: 150) }
-                            Text(selected.map(\.mode).joined(separator: "、"))
-                            Text(selected.contains(where: \.creatable) ? "尚未存在的深色或浅色缓存会按对应文件名新建。已有文件会先备份再替换。" : "应用前会自动备份原壁纸。")
+                        Section(replacement.createsCache ? "将写入「\(replacement.name)」" : "将替换「\(replacement.name)」") {
+                            if let target = replacement.targets.first(where: \.editable) {
+                                ApplyTargetPreview(target: target, height: 150)
+                            }
+                            Text(replacement.targets.map(\.mode).joined(separator: "、"))
+                            Text(replacement.createsCache ? "尚未存在的深色或浅色缓存会按对应文件名新建。已有文件会先备份再替换。" : "应用前会自动备份原壁纸。")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }.navigationTitle("确认替换").navigationBarTitleDisplayMode(.inline)
                         .toolbar {
-                            ToolbarItem(placement: .cancellationAction) { Button("取消") { confirmation = false } }
+                            ToolbarItem(placement: .cancellationAction) { Button("取消") { confirmation = nil } }
                             ToolbarItem(placement: .confirmationAction) {
                                 Button("确认替换") {
-                                    confirmedReplacement = true
-                                    confirmation = false
+                                    confirmedReplacement = replacement
+                                    confirmation = nil
                             }.disabled(model.busy)
                             }
                         }
@@ -734,11 +744,11 @@ struct ApplyWallpaperView: View {
     }
 
     private func applyConfirmedReplacement() {
-        guard confirmedReplacement else { return }
-        confirmedReplacement = false
+        guard let replacement = confirmedReplacement else { return }
+        confirmedReplacement = nil
         failureMessage = nil
-        let requested = selected.count
-        model.applyBatch(entries: entries, targets: selected) { count in
+        let requested = replacement.targets.count
+        model.applyBatch(entries: entries, targets: replacement.targets) { count in
             guard count > 0 else {
                 failureMessage = model.message
                 return
@@ -750,9 +760,7 @@ struct ApplyWallpaperView: View {
     }
 
     private func choose(_ targets: [WallpaperTarget], name: String) {
-        selected = targets
-        targetName = name
-        confirmation = true
+        confirmation = Replacement(name: name, targets: targets)
     }
 
     private func writableTarget(_ mode: String, in family: TargetFamily) -> WallpaperTarget? {
