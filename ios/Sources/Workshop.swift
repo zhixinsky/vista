@@ -649,7 +649,7 @@ final class WorkshopModel: ObservableObject {
             message = "没有对应外观的壁纸，请重新选择。"; completion(0); return
         }
         message = "正在备份并应用壁纸…"
-        work({
+        let replaceBatch: () -> [String: Any] = {
             let existing = targets.filter(\.editable)
             if !existing.isEmpty {
                 let backup = CCEngine.saveSnapshot(existing.map(\.raw)) as? [String: Any] ?? [:]
@@ -682,11 +682,17 @@ final class WorkshopModel: ObservableObject {
                 else { notes.append("\(target.mode)：写后复核未通过，请重新查找。") }
             }
             return ["completed": verified, "message": "\(verified)/\(targets.count) 个壁纸文件已通过写后核对。\n" + notes.joined(separator: "\n")]
-
+        }
+        work({
+            var result = replaceBatch()
+            // Re-read target versions before the selection list becomes interactive again.
+            let refreshed = CCEngine.discover(false) as? [String: Any] ?? [:]
+            result["refreshedTargets"] = refreshed["files"] as? [[String: Any]] ?? []
+            return result
         }) { result in
             self.message = result["message"] as? String ?? "应用失败"
             self.lastApplySummary = self.message
-            self.targets = []
+            self.targets = (result["refreshedTargets"] as? [[String: Any]] ?? []).map { WallpaperTarget(raw: $0) }
             let completed = result["completed"] as? Int ?? 0
             self.recordWallpaperOperation("apply", ok: completed == targets.count, count: completed)
             if completed > 0 { WallpaperBackgroundRecovery.shared.scheduleIfEligible() }

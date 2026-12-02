@@ -647,66 +647,52 @@ struct ApplyWallpaperView: View {
     @State private var confirmedReplacement = false
     @State private var showRestart = false
     @StateObject private var restartController = RespringController()
-    @State private var completed: Int?
+    @State private var restartMessage = ""
+    @State private var failureMessage: String?
     @State private var targetName = ""
-    @State private var resultMessage = ""
-    private var finished: Bool { completed == selected.count && !selected.isEmpty }
     private var modes: Set<String> { Set(entries.map(\.mode)) }
-    private var restartMessage: String {
-        guard let completed else { return "" }
-        let count = finished ? "\(completed)" : "\(completed)/\(selected.count)"
-        return "已写入 \(count) 张壁纸。请重启 CarPlay 使壁纸生效，期间可能短暂黑屏。"
-    }
     var body: some View {
         List {
             Section {
-                if let completed {
-                    Label(finished ? "壁纸已替换" : completed == 0 ? "写入失败" : "部分壁纸已写入",
-                          systemImage: finished ? "checkmark.circle" : "exclamationmark.triangle")
-                        .font(.headline)
-                    Text(resultMessage).font(.subheadline)
-                    if completed > 0 {
-                        Button { showRestart = true } label: {
-                            Label("重启 CarPlay", systemImage: "arrow.clockwise")
-                        }
-                        .disabled(model.busy || restartController.active)
-                        .accessibilityIdentifier("wallpaper.refresh")
-                    }
-                } else {
-                    Text("选择要替换的车机壁纸。原壁纸会自动备份。")
+                Text("选择要替换的车机壁纸。原壁纸会自动备份。")
+                if let failureMessage {
+                    Label(failureMessage, systemImage: "exclamationmark.triangle")
+                        .font(.subheadline)
                 }
                 if model.busy { ProgressView("正在处理，请保持应用在前台…") }
             }
-            if !finished {
-                if !model.targets.isEmpty {
-                    Section {
-                        Button("重新检查深浅状态") { model.scan(deep: true) }
-                            .disabled(model.busy || !model.hasAccessBackend)
-                    }
+            if !model.targets.isEmpty {
+                Section {
+                    Button("重新检查深浅状态") { model.scan(deep: true) }
+                        .disabled(model.busy || !model.hasAccessBackend)
                 }
-                if model.targets.filter(\.editable).isEmpty {
-                    Section {
-                        if !model.targets.isEmpty { Text("找到缓存，但当前格式或尺寸无法替换。请重新查找，或在设置中导出诊断报告。") }
-                        Text(!model.hasAccessBackend ? model.accessPreparationMessage : model.message)
-                        Button(completed == nil ? "重新查找" : "重新查找并选择目标") { model.scan(deep: false) }.disabled(model.busy || !model.hasAccessBackend)
-                        Button("继续查找（首次可能需要几分钟）") { model.scan(deep: true) }.disabled(model.busy || !model.hasAccessBackend)
-                        if model.busy { Button("停止查找") { CCEngine.cancelScan() } }
+            }
+            if model.targets.filter(\.editable).isEmpty {
+                Section {
+                    if !model.targets.isEmpty { Text("找到缓存，但当前格式或尺寸无法替换。请重新查找，或在设置中导出诊断报告。") }
+                    if !model.hasAccessBackend {
+                        Text(model.accessPreparationMessage)
+                    } else if failureMessage == nil {
+                        Text(model.message)
                     }
+                    Button("重新查找") { model.scan(deep: false) }.disabled(model.busy || !model.hasAccessBackend)
+                    Button("继续查找（首次可能需要几分钟）") { model.scan(deep: true) }.disabled(model.busy || !model.hasAccessBackend)
+                    if model.busy { Button("停止查找") { CCEngine.cancelScan() } }
                 }
-                if !model.lastRepairSummary.isEmpty {
-                    Section("补回结果") { Text(model.lastRepairSummary).font(.footnote) }
-                }
-                ForEach(targetFamilies(model.targets)) { family in
-                    Section(family.title) {
-                        familyCard(family)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                    }
+            }
+            if !model.lastRepairSummary.isEmpty {
+                Section("补回结果") { Text(model.lastRepairSummary).font(.footnote) }
+            }
+            ForEach(targetFamilies(model.targets)) { family in
+                Section(family.title) {
+                    familyCard(family)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
             }
         }.navigationTitle("应用到 CarPlay").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button(finished ? "完成" : "关闭") { dismiss() }.disabled(model.busy) }
+            .toolbar { Button("关闭") { dismiss() }.disabled(model.busy) }
             .alert("补回已记录的壁纸？", isPresented: $confirmRepair) {
                 Button("暂不处理", role: .cancel) { }
                 Button("补回 \(repairTargets.count) 个文件") { model.repairMissing(repairTargets) }
@@ -750,11 +736,16 @@ struct ApplyWallpaperView: View {
     private func applyConfirmedReplacement() {
         guard confirmedReplacement else { return }
         confirmedReplacement = false
-        completed = nil
+        failureMessage = nil
+        let requested = selected.count
         model.applyBatch(entries: entries, targets: selected) { count in
-            completed = count
-            resultMessage = model.message
-            showRestart = count > 0
+            guard count > 0 else {
+                failureMessage = model.message
+                return
+            }
+            let written = count == requested ? "\(count)" : "\(count)/\(requested)"
+            restartMessage = "已写入 \(written) 张壁纸。请重启 CarPlay 使壁纸生效，期间可能短暂黑屏。"
+            showRestart = true
         }
     }
 
@@ -930,9 +921,13 @@ private struct ApplyTargetPreview: View {
     var height: CGFloat = 80
     @State private var image: UIImage?
 
+    private var cacheVersion: NSDictionary {
+        target.raw["version"] as? NSDictionary ?? ["path": target.id] as NSDictionary
+    }
+
     var body: some View {
         ApplyImagePreview(image: image, height: height)
-        .task(id: target.id) {
+        .task(id: cacheVersion) {
             image = nil
             let path = target.id
             let preview = await Task.detached(priority: .utility) { () -> UIImage? in
