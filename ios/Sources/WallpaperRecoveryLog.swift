@@ -34,6 +34,7 @@ struct RecoveryCheck: Codable, Sendable {
     let pauseUntil: Date?
     let regeneratedRestored: Int?
     let regeneratedFailed: Int?
+    let customRestored: Int?
 
     init(_ result: [String: Any]) {
         status = result["status"] as? String ?? "unknown"
@@ -51,6 +52,7 @@ struct RecoveryCheck: Codable, Sendable {
         pauseUntil = (result["pauseUntilEpoch"] as? Double).map { Date(timeIntervalSince1970: $0) }
         regeneratedRestored = result["regeneratedRestored"] as? Int
         regeneratedFailed = result["regeneratedFailed"] as? Int
+        customRestored = result["customRestored"] as? Int
     }
 
     var isFailure: Bool {
@@ -59,6 +61,10 @@ struct RecoveryCheck: Codable, Sendable {
 
     var hasRestoredWallpapers: Bool {
         (repaired ?? 0) > 0 || (regeneratedRestored ?? 0) > 0
+    }
+
+    var restoredCustomWallpaperCount: Int {
+        (customRestored ?? 0) + (regeneratedRestored ?? 0)
     }
 
     var summary: String {
@@ -150,6 +156,10 @@ struct WallpaperRecoveryEvent: Codable, Identifiable, Sendable {
             }
         case .signal:
             switch code {
+            case "restart_prompt_accessory": return "已通过配件确认 CarPlay 连接，提示重启"
+            case "restart_prompt_audio": return "已通过 CarPlay 音频路由确认连接，提示重启"
+            case "restart_prompt_unconfirmed": return "未确认 CarPlay 连接，补回后未提示重启"
+            case "restart_prompt_inactive": return "补回时界面不便提示重启"
             case "audio_connected": return "检测到 CarPlay 音频路由接入"
             case "audio_disconnected": return "检测到 CarPlay 音频路由断开"
             case "accessory_connected": return "检测到 CarPlay 配件接入"

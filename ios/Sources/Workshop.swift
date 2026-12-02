@@ -11,15 +11,27 @@ struct CarVistaApp: App {
     @UIApplicationDelegateAdaptor(WallpaperRecoveryAppDelegate.self) private var recoveryDelegate
     @StateObject private var model = WorkshopModel()
     @StateObject private var updates = AppUpdates.shared
+    @StateObject private var recoveryRestartController = RespringController()
     @State private var startedServices = false
+    @State private var showRecoveryRestart = false
+    @State private var recoveredWallpaperCount = 0
     @Environment(\.scenePhase) private var scenePhase
     var body: some Scene {
         WindowGroup {
-            CanvasHomeView().environmentObject(model)
+            CanvasHomeView()
+                .modifier(CarPlayRestartPrompt(
+                    isPresented: $showRecoveryRestart,
+                    controller: recoveryRestartController,
+                    message: "已补回 \(recoveredWallpaperCount) 张自定义壁纸。请重启 CarPlay 使壁纸生效，期间可能短暂黑屏。",
+                    requiresConnectedCarPlay: true
+                ))
+                .environmentObject(model)
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     if phase == .active {
                         WallpaperBackgroundRecovery.shared.scheduleIfEligible()
-                        model.maintainCacheSilently()
+                        model.maintainCacheSilently { count, runID in
+                            offerRecoveryRestart(count: count, runID: runID)
+                        }
                         model.refreshHomeCarPlayStatus()
                         let firstActivation = !startedServices
                         startedServices = true
@@ -35,6 +47,21 @@ struct CarVistaApp: App {
                     NavigationStack { AppUpdateView(prompted: true) }
                 }
         }
+    }
+
+    @MainActor
+    private func offerRecoveryRestart(count: Int, runID: UUID) {
+        let code: String
+        if UIApplication.shared.applicationState != .active || updates.showPrompt || model.busy || showRecoveryRestart {
+            code = "restart_prompt_inactive"
+        } else if let evidence = CarPlayConnectionEvidence.current() {
+            recoveredWallpaperCount = count
+            showRecoveryRestart = true
+            code = "restart_prompt_\(evidence.rawValue)"
+        } else {
+            code = "restart_prompt_unconfirmed"
+        }
+        WallpaperRecoveryLog.shared.record(.init(.foreground, .signal, runID: runID, code: code, count: count))
     }
 }
 
@@ -220,9 +247,8 @@ final class WorkshopModel: ObservableObject {
         }
     }
 
-    func maintainCacheSilently() {
-        // Share the mutation queue with scan/apply/restore. No modal, spinner,
-        // published busy state for routine maintenance.
+    func maintainCacheSilently(onCustomRecovery: (@MainActor @Sendable (Int, UUID) -> Void)? = nil) {
+        // Share the mutation queue with scan/apply/restore without blocking the UI.
         guard !cacheMaintenanceQueued, !selfChecking else { return }
         if let lastCacheMaintenance, Date().timeIntervalSince(lastCacheMaintenance) < 30 { return }
         cacheMaintenanceQueued = true
@@ -233,13 +259,16 @@ final class WorkshopModel: ObservableObject {
             let result = autoreleasepool {
                 CCEngine.maintainWallpaperCache(inBackground: false, cancelled: { false }) as? [String: Any] ?? [:]
             }
-            log.record(.init(.foreground, .checked, runID: runID, check: RecoveryCheck(result)))
-            let repaired = (result["repaired"] as? Int ?? 0) > 0
+            let check = RecoveryCheck(result)
+            log.record(.init(.foreground, .checked, runID: runID, check: check))
             DispatchQueue.main.async {
                 self.cacheMaintenanceQueued = false
                 self.lastCacheMaintenance = Date()
                 WallpaperBackgroundRecovery.shared.scheduleIfEligible()
-                if repaired { self.refreshHomeCarPlayStatus() }
+                if check.hasRestoredWallpapers { self.refreshHomeCarPlayStatus() }
+                if check.restoredCustomWallpaperCount > 0 {
+                    onCustomRecovery?(check.restoredCustomWallpaperCount, runID)
+                }
             }
         }
     }

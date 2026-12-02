@@ -4,6 +4,25 @@ import BackgroundTasks
 import ExternalAccessory
 import UIKit
 
+enum CarPlayConnectionEvidence: String {
+    case accessory, audio
+
+    @MainActor
+    static func current() -> Self? {
+        if EAAccessoryManager.shared().connectedAccessories.contains(where: { accessory in
+            accessory.isConnected && accessory.protocolStrings.contains(where: { identifier in
+                identifier.lowercased().split(separator: ".").contains("carplay")
+            })
+        }) { return .accessory }
+
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        if outputs.contains(where: { $0.portType == .carAudio && $0.portName.localizedCaseInsensitiveContains("CarPlay") }) {
+            return .audio
+        }
+        return nil
+    }
+}
+
 // Foreground checks, background checks and manual cache operations share this queue.
 let wallpaperWorkQueue = DispatchQueue(label: "carvista.io", qos: .userInitiated)
 

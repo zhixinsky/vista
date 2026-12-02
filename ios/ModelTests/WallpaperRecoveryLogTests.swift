@@ -3,6 +3,12 @@ import XCTest
 @testable import CarVista
 
 final class WallpaperRecoveryLogTests: XCTestCase {
+    func testRestartPromptCountUsesOnlyConfirmedCustomRecoveries() {
+        let mixed = RecoveryCheck(["repaired": 4, "customRestored": 1, "regeneratedRestored": 2])
+        XCTAssertEqual(mixed.restoredCustomWallpaperCount, 3)
+        XCTAssertEqual(RecoveryCheck(["repaired": 4]).restoredCustomWallpaperCount, 0)
+    }
+
     func testRunIdentifiersSurviveReload() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

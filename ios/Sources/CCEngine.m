@@ -1353,7 +1353,8 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
             if (cancelled()) { result[@"status"] = @"expired"; return result; }
             if (!CCKeepData(root, path, prepared[path])) { result[@"status"] = @"backup_failed"; return result; }
         }
-        NSUInteger repaired = 0, failed = 0, attempted = 0, unlocked = 0;
+        NSDictionary *customChoices = [NSUserDefaults.standardUserDefaults dictionaryForKey:CCCustomWallpaperChoicesKey];
+        NSUInteger repaired = 0, customRestored = 0, failed = 0, attempted = 0, unlocked = 0;
         BOOL expired = NO;
         NSMutableDictionary<NSString *, NSNumber *> *reasons = NSMutableDictionary.new;
         for (NSString *path in [[prepared allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
@@ -1373,6 +1374,8 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
                 NSDictionary *repair = [self repairCache:@{@"path":path}];
                 if ([repair[@"ok"] boolValue]) {
                     repaired++;
+                    NSString *customDigest = customChoices[path];
+                    if (customDigest && [customDigest isEqual:CCDigest(prepared[path])]) customRestored++;
                     if (![repair[@"locked"] boolValue]) unlocked++;
                 } else {
                     reason = repair[@"reason"] ?: @"repair_preflight_failed";
@@ -1389,6 +1392,7 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
         result[@"status"] = expired ? @"expired" : repaired == missing.count ? @"restored" : repaired ? @"partial" : @"write_failed";
         result[@"attempted"] = @(attempted);
         result[@"repaired"] = @(repaired);
+        if (customRestored) result[@"customRestored"] = @(customRestored);
         result[@"failed"] = @(failed);
         result[@"failureReasons"] = reasons;
         result[@"unlockedAfterRepair"] = @(unlocked);

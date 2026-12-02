@@ -23,12 +23,14 @@ struct CarPlayRestartPrompt: ViewModifier {
     @Binding var isPresented: Bool
     @ObservedObject var controller: RespringController
     var message = "应用新壁纸后，请重启 CarPlay 使其生效。重启时可能短暂黑屏。"
+    var requiresConnectedCarPlay = false
 
     func body(content: Content) -> some View {
         content.alert("重启 CarPlay", isPresented: $isPresented) {
             Button("取消", role: .cancel) {}
             Button("重启") {
                 guard !model.busy else { return }
+                if requiresConnectedCarPlay && CarPlayConnectionEvidence.current() == nil { return }
                 controller.start()
             }
         } message: {
