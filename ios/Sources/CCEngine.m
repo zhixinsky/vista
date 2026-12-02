@@ -23,6 +23,7 @@ static void CCProgress(int64_t done, int64_t total, BOOL finished) {
 }
 static NSDictionary *CCFail(NSString *text) { return @{@"ok": @NO, @"message": text ?: @"操作失败"}; }
 static NSString *const CCSuppressWallpaperFillKey = @"CarVistaSuppressWallpaperFillUntil";
+static NSString *const CCResumedWallpaperCopiesKey = @"CarVistaResumedWallpaperCopies";
 static NSString *const CCWallpaperCacheVersionKey = @"CarVistaWallpaperCacheVersion";
 static BOOL CCWallpaperFillSuppressed(void) {
     return [NSUserDefaults.standardUserDefaults doubleForKey:CCSuppressWallpaperFillKey] > [NSDate date].timeIntervalSince1970;
@@ -504,6 +505,51 @@ static void CCRememberSlotNames(NSString *root, NSArray<NSString *> *names) {
 static NSArray<NSString *> *CCRememberedSlotNames(NSString *root) {
     return CCValidSlotNames(CCSlotNameRecords()[root]);
 }
+static NSArray<NSString *> *CCResumedWallpaperNames(NSDictionary *replacements, NSDictionary *records, NSString *root) {
+    NSString *directory = CCWallpaperDirectory(root);
+    NSMutableArray *names = NSMutableArray.new;
+    for (NSString *path in replacements) {
+        if (![path isKindOfClass:NSString.class] || ![path.stringByDeletingLastPathComponent isEqualToString:directory] ||
+            !CCWallpaperName(path.lastPathComponent)) continue;
+        NSDictionary *record = records[path];
+        NSString *digest = replacements[path];
+        if ([digest isKindOfClass:NSString.class] && digest.length &&
+            [record isKindOfClass:NSDictionary.class] && [record[@"root"] isEqual:root] &&
+            [record[@"digest"] isEqual:digest]) {
+            [names addObject:path.lastPathComponent];
+        }
+    }
+    return [names sortedArrayUsingSelector:@selector(compare:)];
+}
+
+static void CCRecordVerifiedReplacement(NSString *root, NSString *path, NSData *data, BOOL saved) {
+    if (!CCWallpaperFillSuppressed() || !root.length) return;
+    path = CCCanonical(path);
+    NSString *directory = CCWallpaperDirectory(root);
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary *replacements = [[defaults dictionaryForKey:CCResumedWallpaperCopiesKey] mutableCopy] ?: NSMutableDictionary.new;
+    NSString *slot = CCWallpaperSlot(path);
+    for (NSString *oldPath in replacements.allKeys) {
+        if ([oldPath.stringByDeletingLastPathComponent isEqualToString:directory] &&
+            [CCWallpaperSlot(oldPath) isEqual:slot]) [replacements removeObjectForKey:oldPath];
+    }
+    if (saved) replacements[path] = CCDigest(data);
+    [defaults setObject:replacements forKey:CCResumedWallpaperCopiesKey];
+    if (!saved) return;
+
+    NSDictionary *records = CCRepairRecords();
+    NSArray *names = CCValidSlotNames(CCResumedWallpaperNames(replacements, records, root));
+    if (!names) return;
+    for (NSString *name in names) {
+        if (!CCRepairData(records[[directory stringByAppendingPathComponent:name]])) return;
+    }
+    CCRememberSlotNames(root, names);
+    if (![CCRememberedSlotNames(root) isEqual:names]) return;
+    [defaults removeObjectForKey:CCSuppressWallpaperFillKey];
+    [defaults removeObjectForKey:CCResumedWallpaperCopiesKey];
+    wq_log(@"CarVista automatic repair: all 12 wallpaper copies verified; pause cleared");
+}
+
 static NSNumber *CCWallpaperCacheVersion(NSString *root) {
     NSMutableSet *versions = NSMutableSet.new;
     CCCollectWallpaperVersions(CCWallpaperDirectory(root), versions);
@@ -831,7 +877,9 @@ static NSString *CCSnapshotRoot(void) {
             NSString *error = nil;
             if (!wq_create_file(canonical, data, &error)) return CCFail(error ?: @"未能新建该壁纸缓存。");
             if (![wq_read(canonical, 0, NULL) isEqualToData:data]) return CCFail(@"新建后的内容未通过核对。");
-            CCKeepData(CCRootForPath(canonical), canonical, data);
+            NSString *root = CCRootForPath(canonical);
+            BOOL repairSaved = CCKeepData(root, canonical, data);
+            CCRecordVerifiedReplacement(root, canonical, data, repairSaved);
             if (!wq_set_user_immutable(canonical)) {
                 return @{@"ok":@YES, @"message":@"已按对应文件名新建缓存，但没能锁定文件。"};
             }
@@ -852,7 +900,9 @@ static NSString *CCSnapshotRoot(void) {
     NSString *error = nil;
     if (!CCPreserveOriginal(path, &error)) return CCFail(error ?: @"无法保存苹果原始壁纸，已停止替换");
     if (!wq_write_if_unchanged_get_version(path, data, expected, NULL, &error)) return CCFail(error);
-    BOOL repairSaved = CCKeepData(CCRootForPath(path), path, data);
+    NSString *root = CCRootForPath(path);
+    BOOL repairSaved = CCKeepData(root, path, data);
+    CCRecordVerifiedReplacement(root, path, data, repairSaved);
     if (!wq_set_user_immutable(path)) {
         return @{@"ok":@YES, @"message":@"已备份并写入，但没能锁定文件。下次连接车机时，系统可能会把它恢复成默认壁纸。"};
     }
@@ -925,6 +975,9 @@ static BOOL CCCleanupLooseWallpaper(NSString *root, NSDictionary *source, NSStri
     BOOL removed = wq_delete_expecting(source[@"path"], source[@"identity"], &error);
     if (!removed) wq_log(@"CarVista loose wallpaper retained: %@: %@", source[@"path"], error);
     return removed;
+}
++ (NSArray<NSString *> *)resumedWallpaperNames:(NSDictionary *)replacements records:(NSDictionary *)records root:(NSString *)root {
+    return CCResumedWallpaperNames(replacements, records, CCCanonical(root));
 }
 + (NSDictionary *)recoverySource:(NSData *)backup loose:(NSData *)loose {
     // Inputs have already passed CPBitmap decoding and stable-read checks.
@@ -1151,12 +1204,28 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
                 result[@"status"] = @"complete";
             return result;
         }
-        if (CCWallpaperFillSuppressed()) {
-            result[@"ok"] = @YES;
-            result[@"status"] = @"suppressed";
+        BOOL paused = CCWallpaperFillSuppressed();
+        NSDictionary *records = CCRepairRecords();
+        NSSet *resumedNames = nil;
+        if (paused) {
+            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+            result[@"pauseUntilEpoch"] = @([defaults doubleForKey:CCSuppressWallpaperFillKey]);
+            NSDictionary *replacements = [defaults dictionaryForKey:CCResumedWallpaperCopiesKey];
+            NSArray *resumed = CCResumedWallpaperNames(replacements, records, root);
+            resumedNames = [NSSet setWithArray:resumed];
+            if (resumed.count) {
+                // A re-applied slot may have a newer filename than the remembered set.
+                NSMutableDictionary *bySlot = NSMutableDictionary.new;
+                for (NSString *name in names) bySlot[CCWallpaperSlot(name)] = name;
+                for (NSString *name in resumed) bySlot[CCWallpaperSlot(name)] = name;
+                names = bySlot.allValues;
+            }
+        }
+        if (!names) {
+            result[@"ok"] = @(paused);
+            result[@"status"] = paused ? @"suppressed" : @"no_backup";
             return result;
         }
-        if (!names) { result[@"status"] = @"no_backup"; return result; }
 
         NSMutableSet *presentSlots = NSMutableSet.new;
         NSSet *presentNames = [NSSet setWithArray:present];
@@ -1165,32 +1234,39 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
             if (slot) [presentSlots addObject:slot];
         }
         NSMutableArray *missing = NSMutableArray.new;
-        NSUInteger occupied = 0;
+        NSUInteger occupied = 0, pausedSlots = 0;
         for (NSString *name in names) {
             if ([presentNames containsObject:name]) continue;
             NSString *slot = CCWallpaperSlot(name);
             if (slot && [presentSlots containsObject:slot]) { occupied++; continue; }
+            if (paused && ![resumedNames containsObject:name]) { pausedSlots++; continue; }
             [missing addObject:name];
         }
         result[@"missing"] = @(missing.count);
         result[@"occupied"] = @(occupied);
         result[@"missingSlots"] = missing;
-        NSDictionary *records = CCRepairRecords();
+        if (pausedSlots) result[@"pausedSlots"] = @(pausedSlots);
         NSMutableDictionary *prepared = NSMutableDictionary.new;
         for (NSString *name in missing) {
             if (cancelled()) { result[@"status"] = @"expired"; return result; }
+            NSString *path = [directory stringByAppendingPathComponent:name];
+            if (paused) {
+                NSData *data = CCRepairData(records[path]);
+                if (data) prepared[path] = data;
+                continue;
+            }
             for (NSString *saved in records) {
                 NSDictionary *record = records[saved];
                 if (![record isKindOfClass:NSDictionary.class] || ![record[@"root"] isEqual:root] ||
                     ![saved.lastPathComponent isEqual:name]) continue;
                 NSData *data = CCRepairData(record);
-                if (data) { prepared[[directory stringByAppendingPathComponent:name]] = data; break; }
+                if (data) { prepared[path] = data; break; }
             }
         }
         result[@"available"] = @(prepared.count);
         if (!missing.count) {
             result[@"ok"] = @YES;
-            result[@"status"] = occupied ? @"slots_changed" : @"complete";
+            result[@"status"] = pausedSlots ? @"suppressed" : occupied ? @"slots_changed" : @"complete";
             return result;
         }
         if (!prepared.count) { result[@"status"] = @"no_backup"; return result; }
@@ -1405,6 +1481,7 @@ static void CCAdoptExistingOriginals(void) {
         }
     }
     if (removed == 0 && failed > 0) return CCFail(@"壁纸缓存未能清空，请稍后重试。");
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:CCResumedWallpaperCopiesKey];
     [NSUserDefaults.standardUserDefaults setDouble:[NSDate date].timeIntervalSince1970 + 24 * 60 * 60 forKey:CCSuppressWallpaperFillKey];
     return @{@"ok":@YES, @"removed":@(removed),
         @"message":[NSString stringWithFormat:@"已清空 %lu 个壁纸缓存文件。请在车机的壁纸设置中重新选择内置壁纸。", (unsigned long)removed]};

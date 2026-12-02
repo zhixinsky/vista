@@ -59,6 +59,21 @@ final class CacheRecoveryTests: XCTestCase {
         let result = CCEngine.cacheRecoveryPlan(records: [path("Blue-Light"): ["root": "/another-container"]], files: [], root: root)
         XCTAssertEqual(result["paths"] as? [String], [])
     }
+    func testPausedRecoveryUsesOnlyVerifiedReplacementWithMatchingBackup() {
+        let blue = path("Blue-Light")
+        let oldDark = path("Blue-Dark")
+        let changed = path("Green-Light")
+        let otherRoot = path("Red-Light").replacingOccurrences(of: root, with: "/another-container")
+        let records = [
+            blue: ["root": root, "digest": "current"],
+            oldDark: ["root": root, "digest": "old"],
+            changed: ["root": root, "digest": "different"],
+            otherRoot: ["root": "/another-container", "digest": "current"]
+        ]
+        let replacements = [blue: "current", changed: "current", otherRoot: "current"]
+        let resumed = CCEngine.resumedWallpaperNames(replacements: replacements, records: records, root: root)
+        XCTAssertEqual(resumed, ["CARWallpaperBlue-Light-16.cpbitmap"])
+    }
     func testMatchingLooseFileCanBeUsedForCopyAndCleanup() {
         let bytes = Data([1, 2, 3])
         let choice = CCEngine.recoverySource(backup: bytes, loose: bytes)

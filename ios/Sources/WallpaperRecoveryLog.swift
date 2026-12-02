@@ -30,6 +30,8 @@ struct RecoveryCheck: Codable, Sendable {
     let missingSlots: [String]?
     let failureReasons: [String: Int]?
     let unlockedAfterRepair: Int?
+    let pausedSlots: Int?
+    let pauseUntil: Date?
 
     init(_ result: [String: Any]) {
         status = result["status"] as? String ?? "unknown"
@@ -43,6 +45,8 @@ struct RecoveryCheck: Codable, Sendable {
         missingSlots = result["missingSlots"] as? [String]
         failureReasons = result["failureReasons"] as? [String: Int]
         unlockedAfterRepair = result["unlockedAfterRepair"] as? Int
+        pausedSlots = result["pausedSlots"] as? Int
+        pauseUntil = (result["pauseUntilEpoch"] as? Double).map { Date(timeIntervalSince1970: $0) }
     }
 
     var isFailure: Bool {
@@ -53,7 +57,10 @@ struct RecoveryCheck: Codable, Sendable {
         switch status {
         case "complete": return "缓存完整"
         case "slots_changed": return "槽位已有文件，已保留"
-        case "suppressed": return "用户清空缓存后的补回暂停期"
+        case "suppressed":
+            let count = pausedSlots.map { "\($0) 张壁纸仍暂停补回" } ?? "自动补回处于暂停期"
+            guard let pauseUntil else { return count }
+            return count + "，截至 " + pauseUntil.formatted(date: .abbreviated, time: .shortened)
         case "no_target": return "尚无已确认的壁纸容器"
         case "backend_unavailable": return "当前进程的缓存访问通道未就绪"
         case "target_unavailable": return "暂时无法确认壁纸容器"
@@ -66,6 +73,7 @@ struct RecoveryCheck: Codable, Sendable {
             result += "已补回并校验 \(repaired ?? 0) 张"
             if status == "expired" { result += "，执行时间已用完" }
             if let unlockedAfterRepair, unlockedAfterRepair > 0 { result += "，\(unlockedAfterRepair) 张未锁定" }
+            if let pausedSlots, pausedSlots > 0 { result += "，另有 \(pausedSlots) 张仍暂停补回" }
             return result
         default: return "检查未返回结果"
         }

@@ -18,6 +18,8 @@ NS_ASSUME_NONNULL_BEGIN
 // Pure recovery selection, shared by startup maintenance and regression tests.
 + (NSDictionary *)cacheRecoveryPlan:(NSDictionary *)records files:(NSArray *)files root:(NSString *)root NS_SWIFT_NAME(cacheRecoveryPlan(records:files:root:));
 + (NSDictionary *)recoverySource:(nullable NSData *)backup loose:(nullable NSData *)loose NS_SWIFT_NAME(recoverySource(backup:loose:));
++ (NSArray<NSString *> *)resumedWallpaperNames:(NSDictionary *)replacements records:(NSDictionary *)records root:(NSString *)root
+    NS_SWIFT_NAME(resumedWallpaperNames(replacements:records:root:));
 + (NSArray *)wallpaperDiagnosticHistory;
 + (NSDictionary *)selfCheck;
 + (nullable NSArray<NSDictionary *> *)availableWallpaperFiles;
