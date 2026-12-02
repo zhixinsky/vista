@@ -653,17 +653,17 @@ struct ApplyWallpaperView: View {
         List {
             Section {
                 if let completed {
-                    Label(finished ? "已写入并备份，待车机刷新" : completed == 0 ? "写入失败" : "部分壁纸已写入",
+                    Label(finished ? "壁纸已替换" : completed == 0 ? "写入失败" : "部分壁纸已写入",
                           systemImage: finished ? "checkmark.circle" : "exclamationmark.triangle")
                         .font(.headline)
                     Text(resultMessage).font(.subheadline)
+                    if completed > 0 {
+                        WallpaperRefreshButton()
+                    }
                 } else {
                     Text("选择要替换的车机壁纸。原壁纸会自动备份。")
                 }
                 if model.busy { ProgressView("正在处理，请保持应用在前台…") }
-            }
-            if let completed, completed > 0 {
-                InlineWallpaperRefresh()
             }
             if !finished {
                 if !model.targets.isEmpty {
@@ -1114,7 +1114,7 @@ struct CanvasGuideView: View {
         ("生成车机壁纸缓存", "停车后，在车机 CarPlay 的“设置 → 壁纸”中切换几张内置图片壁纸。不同系统的排列可能不同。"),
         ("选择照片", "在“壁纸”里选相册照片，或点“精选壁纸”查看大家共享的壁纸。需要裁剪时点“裁剪”。"),
         ("选择目标并应用", "点“应用到 CarPlay”即可生成文件并选择替换目标，原文件会自动备份。我的壁纸在底部菜单，壁纸缓存在“我的壁纸”右上角菜单里。"),
-        ("重启 CarPlay，让壁纸生效", "替换后点“重启 CarPlay”，尝试重载系统界面。返回桌面后重新连接车机，确认新壁纸是否生效。若仍显示旧图，请手动重启 iPhone。需要还原时，可在设置中打开“备份与恢复”。")]
+        ("重启 CarPlay", "替换后点“重启 CarPlay”，再连接车机确认壁纸。若仍显示旧图，请重启 iPhone。需要还原时，可打开“备份与恢复”。")]
     var body: some View {
         NavigationStack {
             List {

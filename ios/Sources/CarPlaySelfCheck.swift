@@ -7,8 +7,15 @@ struct CarPlayStatusCard: View {
     private var ready: Bool { model.carPlayReady }
     private var status: String {
         if model.selfChecking { return "正在检测" }
-        if model.selfCheckDate == nil { return "等待自检" }
+        if model.selfCheckDate == nil { return model.lastSelfCheckDate == nil ? "等待自检" : "待复查" }
         return ready ? "已准备好" : "需要处理"
+    }
+    private var detail: String {
+        if model.selfChecking { return "正在检查车机壁纸环境…" }
+        if ready { return "已找到 \(model.cacheColorCount) 种颜色的缓存壁纸，可以选择并应用。" }
+        if model.selfCheckDate != nil { return "点击自检，查看需要完成的准备。" }
+        if model.lastSelfCheckDate != nil { return "已有自检记录。点击自检，确认当前权限和壁纸缓存。" }
+        return "请检查车机壁纸环境。"
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -18,17 +25,19 @@ struct CarPlayStatusCard: View {
                 Label(status, systemImage: ready ? "checkmark.circle.fill" : "circle.dotted")
                     .font(.caption.weight(.semibold)).foregroundStyle(ready ? .green : CanvasTheme.accent)
             }
-            Text(model.selfChecking ? "正在检查车机壁纸环境…" : ready ? "已找到 \(model.cacheColorCount) 种颜色的缓存壁纸，可以选择并应用。" : model.selfCheckDate == nil ? "首次使用，请先检查车机壁纸环境。" : "点击自检，查看需要完成的准备。")
+            Text(detail)
                 .font(.subheadline).foregroundStyle(.secondary)
             HStack {
                 Button { showCheck = true } label: { Label("CarPlay 自检", systemImage: "waveform.path.ecg") }
                     .buttonStyle(.borderedProminent)
                 Spacer(minLength: 8)
-                WallpaperRefreshButton(title: "重启Carplay", systemImage: "arrow.clockwise")
+                WallpaperRefreshButton()
                     .buttonStyle(.bordered)
             }.font(.subheadline)
-            if let date = model.selfCheckDate {
-                Text("上次检查 \(date.formatted(date: .omitted, time: .shortened))").font(.caption).foregroundStyle(.secondary)
+            if let date = model.lastSelfCheckDate {
+                Text("上次检查 \(date.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("carplay.lastCheck")
             }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
@@ -58,7 +67,8 @@ struct CarPlaySelfCheckView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 22) {
-                    CarPlayRadarHeader(scanning: model.selfChecking, ready: ready, checked: checked)
+                    CarPlayRadarHeader(scanning: model.selfChecking, ready: ready, checked: checked,
+                                       hasPreviousCheck: model.lastSelfCheckDate != nil)
                         .padding(.top, 12)
                     VStack(spacing: 0) {
                         row("设备信息", detail: deviceDescription, good: true)
@@ -120,6 +130,7 @@ private struct CarPlayRadarHeader: View {
     let scanning: Bool
     let ready: Bool
     let checked: Bool
+    let hasPreviousCheck: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let cyan = CanvasTheme.accent
     var body: some View {
@@ -149,7 +160,7 @@ private struct CarPlayRadarHeader: View {
                     VStack(spacing: 9) {
                         Image(systemName: scanning ? "waveform.path.ecg" : ready ? "checkmark.shield.fill" : "car.side.fill")
                             .font(.system(size: 26, weight: .light)).foregroundStyle(ready ? Color.green : cyan)
-                        Text(scanning ? "正在检测" : ready ? "已准备好" : checked ? "需要处理" : "等待自检")
+                        Text(scanning ? "正在检测" : ready ? "已准备好" : checked ? "需要处理" : hasPreviousCheck ? "待复查" : "等待自检")
                             .font(.system(size: 19, weight: .semibold)).foregroundStyle(.primary)
                         Text(scanning ? "SCANNING" : ready ? "SYSTEM READY" : "CARPLAY CHECK")
                             .font(.system(size: 8, weight: .medium, design: .monospaced)).tracking(1.5).foregroundStyle(cyan.opacity(0.7))

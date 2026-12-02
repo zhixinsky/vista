@@ -835,7 +835,7 @@ static NSString *CCSnapshotRoot(void) {
             if (!wq_set_user_immutable(canonical)) {
                 return @{@"ok":@YES, @"message":@"已按对应文件名新建缓存，但没能锁定文件。"};
             }
-            return @{@"ok":@YES, @"message":@"已按对应文件名新建缓存并写入。重新连接车机前请先重启 iPhone。"};
+            return @{@"ok":@YES, @"message":@"已按对应文件名新建缓存并写入。"};
         }
     }
     if (![path isKindOfClass:NSString.class] || !CCAllowed(path)) return CCFail(@"目标不属于已确认的 CarPlayWallpaper 缓存，拒绝写入");
@@ -856,7 +856,7 @@ static NSString *CCSnapshotRoot(void) {
     if (!wq_set_user_immutable(path)) {
         return @{@"ok":@YES, @"message":@"已备份并写入，但没能锁定文件。下次连接车机时，系统可能会把它恢复成默认壁纸。"};
     }
-    return @{@"ok":@YES, @"message":repairSaved ? @"壁纸已写入并回读核对，原图与修复副本已保留。重新连接车机前请先重启 iPhone。" : @"壁纸已写入并回读核对，但修复副本未能保存。请检查本机存储空间。"};
+    return @{@"ok":@YES, @"message":repairSaved ? @"壁纸已写入并回读核对，原图与修复副本已保留。" : @"壁纸已写入并回读核对，但修复副本未能保存。请检查本机存储空间。"};
 }
 + (NSDictionary *)verify:(NSDictionary *)target source:(NSString *)source {
     NSString *path = target[@"path"];

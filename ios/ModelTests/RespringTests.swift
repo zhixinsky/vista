@@ -10,9 +10,8 @@ final class RespringTests: XCTestCase {
         controller.start()
         XCTAssertFalse(controller.active)
         XCTAssertNil(controller.webView)
-        XCTAssertTrue(controller.message.contains("模拟器"))
-        controller.stop("已取消")
-        controller.stop("已取消")
+        controller.stop()
+        controller.stop()
         XCTAssertFalse(controller.active)
         XCTAssertNil(controller.webView)
         #endif

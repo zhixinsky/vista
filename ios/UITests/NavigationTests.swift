@@ -75,6 +75,56 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(export.exists)
         XCTAssertFalse(export.isEnabled)
     }
+    func testCarPlaySelfCheckHistorySurvivesRelaunch() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-CCGuideSeen", "YES", "-CarVistaOfflineCatalog"]
+        app.launch()
+        let check = app.buttons["CarPlay 自检"]
+        XCTAssertTrue(app.navigationBars["壁纸"].waitForExistence(timeout: 15))
+        for _ in 0..<6 {
+            if check.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(check.isHittable)
+        check.tap()
+        XCTAssertTrue(app.navigationBars["CarPlay 自检"].waitForExistence(timeout: 5))
+        let completed = NSPredicate { _, _ in
+            app.staticTexts["目标壁纸目录可列出"].exists ||
+                app.staticTexts["尚未确认可读取目标壁纸目录"].exists
+        }
+        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: completed, object: app)], timeout: 15)
+        XCTAssertEqual(result, .completed)
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.navigationBars["壁纸"].waitForExistence(timeout: 15))
+        let lastCheck = app.staticTexts["carplay.lastCheck"]
+        for _ in 0..<6 {
+            if lastCheck.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(lastCheck.exists)
+        XCTAssertTrue(app.staticTexts["待复查"].exists)
+    }
+    func testCarPlayRestartDialogCanBeCancelled() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-CCGuideSeen", "YES", "-CarVistaOfflineCatalog"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["壁纸"].waitForExistence(timeout: 15))
+        let restart = app.buttons["wallpaper.refresh"]
+        for _ in 0..<6 {
+            if restart.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(restart.isHittable)
+        restart.tap()
+        let dialog = app.alerts["重启 CarPlay"]
+        XCTAssertTrue(dialog.waitForExistence(timeout: 5))
+        XCTAssertTrue(dialog.buttons["重启"].exists)
+        dialog.buttons["取消"].tap()
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: dialog)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
+    }
     func testMakerPresetsAndAdjustment() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-CCGuideSeen", "YES", "-MakerUITestFixture", "-CarVistaOfflineCatalog"]

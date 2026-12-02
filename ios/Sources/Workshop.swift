@@ -60,16 +60,18 @@ struct WallpaperTarget: Identifiable {
 
 @MainActor
 final class WorkshopModel: ObservableObject {
+    private static let lastSelfCheckKey = "CarVistaLastSelfCheckDate"
     @Published var targets: [WallpaperTarget] = []
     @Published var selfCheckResult: [String: Any]?
-    @Published var selfCheckDate: Date?
+    @Published private(set) var selfCheckDate: Date?
+    @Published private(set) var lastSelfCheckDate: Date?
     @Published var selfChecking = false
 
     func runSelfCheck() {
         guard !busy, !selfChecking else { return }
         guard supportsCarPlaySystem else {
             selfCheckResult = ["ok": false, "message": accessPreparationMessage]
-            selfCheckDate = Date()
+            recordSelfCheckCompletion()
             return
         }
         selfChecking = true
@@ -79,7 +81,7 @@ final class WorkshopModel: ObservableObject {
             let remaining = max(0, 3.0 - (ProcessInfo.processInfo.systemUptime - started))
             DispatchQueue.main.asyncAfter(deadline: .now() + remaining) {
                 self.selfCheckResult = result
-                self.selfCheckDate = Date()
+                self.recordSelfCheckCompletion()
                 self.selfChecking = false
                 self.targets = (result["files"] as? [[String: Any]] ?? []).map { WallpaperTarget(raw: $0) }
                 self.root = result["root"] as? String ?? ""
@@ -93,11 +95,18 @@ final class WorkshopModel: ObservableObject {
         }
     }
 
+    private func recordSelfCheckCompletion() {
+        let date = Date()
+        UserDefaults.standard.set(date, forKey: Self.lastSelfCheckKey)
+        lastSelfCheckDate = date
+        selfCheckDate = date
+    }
+
     @Published var lastRepairSummary = ""
     @Published var history: [SavedWallpaper] = []
     @Published var backups: [[String: Any]] = []
     @Published var busy = false
-    @Published var message = "首次使用：先连接车机，在 CarPlay 设置里切换内置图片壁纸，然后返回这里扫描。"
+    @Published var message = "请连接车机，在 CarPlay 设置里切换内置图片壁纸，然后返回这里扫描。"
     @Published var issues: [String] = []
     @Published var root = ""
     enum DiagnosticReportState {
@@ -149,6 +158,8 @@ final class WorkshopModel: ObservableObject {
     private let queue = wallpaperWorkQueue
 
     init() {
+        lastSelfCheckDate = UserDefaults.standard.object(forKey: Self.lastSelfCheckKey) as? Date
+        if lastSelfCheckDate != nil { message = "请查找当前的 CarPlay 壁纸缓存。" }
         let width = UserDefaults.standard.integer(forKey: "LMAutoWidth")
         let height = UserDefaults.standard.integer(forKey: "LMAutoHeight")
         if WallpaperStorage.validSize(width: width, height: height) { lastDetectedWallpaperSize = CGSize(width: width, height: height) }
