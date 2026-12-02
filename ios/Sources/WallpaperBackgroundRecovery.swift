@@ -3,9 +3,10 @@ import AVFoundation
 import BackgroundTasks
 import ExternalAccessory
 import UIKit
+import UserNotifications
 
 enum CarPlayConnectionEvidence: String, Codable, Sendable {
-    case accessory, audio
+    case accessory, screen, audio
 
     struct Session: Codable, Equatable, Sendable {
         let evidence: CarPlayConnectionEvidence
@@ -14,6 +15,7 @@ enum CarPlayConnectionEvidence: String, Codable, Sendable {
 
     // An audio port identifier alone does not distinguish two separate connections.
     @MainActor private static var audioSessionID = UUID()
+    @MainActor private static let screenProcessID = UUID()
 
     @MainActor
     static func audioDisconnected() {
@@ -30,8 +32,12 @@ enum CarPlayConnectionEvidence: String, Codable, Sendable {
             return Session(evidence: .accessory, identifier: String(accessory.connectionID))
         }
 
+        if let screen = UIScreen.screens.first(where: { $0.traitCollection.userInterfaceIdiom == .carPlay }) {
+            return Session(evidence: .screen, identifier: "\(screenProcessID):\(ObjectIdentifier(screen))")
+        }
+
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
-        if let output = outputs.first(where: { $0.portType == .carAudio && $0.portName.localizedCaseInsensitiveContains("CarPlay") }) {
+        if let output = outputs.first(where: { $0.portType == .carAudio }) {
             return Session(evidence: .audio, identifier: "\(audioSessionID.uuidString):\(output.uid)")
         }
         return nil
@@ -53,24 +59,58 @@ enum PendingCarPlayRecoveryRestart {
 
     static let didChange = Notification.Name("CarVistaPendingCarPlayRecoveryRestartChanged")
     private static let key = "CarVistaPendingCarPlayRecoveryRestart"
+    private static let notifiedKey = "CarVistaWallpaperRecoveryNotified"
+    private static let notificationID = "carvista.wallpaper-recovery"
 
+    @discardableResult
     static func record(check: RecoveryCheck, runID: UUID, connectedAtStart: CarPlayConnectionEvidence.Session?,
-                       source: RecoverySource) {
+                       source: RecoverySource) -> Request? {
         let count = check.restoredCustomWallpaperCount
-        guard count > 0 else { return }
-        guard let session = connectedAtStart, session == CarPlayConnectionEvidence.currentSession() else {
+        guard count > 0 else { return nil }
+        guard let session = CarPlayConnectionEvidence.currentSession(),
+              connectedAtStart == nil || connectedAtStart == session else {
             WallpaperRecoveryLog.shared.record(.init(source, .signal, runID: runID,
                 code: "restart_prompt_unconfirmed", count: count))
-            return
+            return nil
         }
         let outstanding = current()
         let request = Request(session: session, count: (outstanding?.count ?? 0) + count, runID: runID,
                               expiresAt: Date().addingTimeInterval(30 * 60))
-        guard let data = try? JSONEncoder().encode(request) else { return }
+        guard let data = try? JSONEncoder().encode(request) else { return nil }
         UserDefaults.standard.set(data, forKey: key)
         WallpaperRecoveryLog.shared.record(.init(source, .signal, runID: runID,
             code: "restart_prompt_pending", count: count))
         NotificationCenter.default.post(name: didChange, object: nil)
+        return request
+    }
+
+    static func notifyInBackground(_ request: Request?, source: RecoverySource) async {
+        guard let request, UIApplication.shared.applicationState == .background else { return }
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        guard UIApplication.shared.applicationState == .background,
+              current()?.runID == request.runID,
+              !UserDefaults.standard.bool(forKey: notifiedKey) else { return }
+        guard settings.authorizationStatus == .authorized ||
+              settings.authorizationStatus == .provisional || settings.authorizationStatus == .ephemeral else {
+            WallpaperRecoveryLog.shared.record(.init(source, .signal, runID: request.runID,
+                code: "restart_notification_not_allowed", count: request.count))
+            return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = "CarPlay 壁纸已补回"
+        content.body = "已补回 \(request.count) 张自定义壁纸。打开 CarVista，重启 CarPlay 使壁纸生效。"
+        UserDefaults.standard.set(true, forKey: notifiedKey)
+        do {
+            try await center.add(UNNotificationRequest(identifier: notificationID, content: content, trigger: nil))
+            if current() == nil { discardNotification() }
+            WallpaperRecoveryLog.shared.record(.init(source, .signal, runID: request.runID,
+                code: "restart_notification_requested", count: request.count))
+        } catch {
+            if current()?.session == request.session { UserDefaults.standard.removeObject(forKey: notifiedKey) }
+            WallpaperRecoveryLog.shared.record(.init(source, .signal, runID: request.runID,
+                code: "restart_notification_failed", count: request.count))
+        }
     }
 
     static func current() -> Request? {
@@ -89,7 +129,16 @@ enum PendingCarPlayRecoveryRestart {
     }
 
     static func clear() {
+        guard UserDefaults.standard.object(forKey: key) != nil else { return }
         UserDefaults.standard.removeObject(forKey: key)
+        UserDefaults.standard.removeObject(forKey: notifiedKey)
+        discardNotification()
+    }
+
+    private static func discardNotification() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [notificationID])
+        center.removeDeliveredNotifications(withIdentifiers: [notificationID])
     }
 
     static func connectionChanged(audioDisconnected: Bool) {
@@ -198,7 +247,9 @@ final class WallpaperBackgroundRecovery {
             let completed = !budget.isCancelled() && !check.isFailure
             log.record(.init(.background, .checked, runID: runID, check: check))
             Task { @MainActor in
-                PendingCarPlayRecoveryRestart.record(check: check, runID: runID, connectedAtStart: connection, source: .background)
+                let request = PendingCarPlayRecoveryRestart.record(check: check, runID: runID,
+                    connectedAtStart: connection, source: .background)
+                await PendingCarPlayRecoveryRestart.notifyInBackground(request, source: .background)
                 await log.flush()
                 run.complete(completed)
             }
@@ -264,10 +315,20 @@ private final class WallpaperConnectionRecovery {
             })
         }
         EAAccessoryManager.shared().registerForLocalNotifications()
-        for (name, code) in [(UIScreen.didConnectNotification, "screen_connected"),
-                             (UIScreen.didDisconnectNotification, "screen_disconnected")] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: nil) { _ in
-                WallpaperRecoveryLog.shared.record(.init(.connection, .signal, code: code))
+        for (name, connected) in [(UIScreen.didConnectNotification, true),
+                                  (UIScreen.didDisconnectNotification, false)] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { notification in
+                MainActor.assumeIsolated {
+                    guard let screen = notification.object as? UIScreen else { return }
+                    let source = "screen_\(ObjectIdentifier(screen))"
+                    let isCarPlay = screen.traitCollection.userInterfaceIdiom == .carPlay
+                    let code = connected ? "carplay_screen_connected" : "carplay_screen_disconnected"
+                    Self.shared.receive(source: source, code: code, connected: connected, confirmed: isCarPlay)
+                    if !isCarPlay {
+                        WallpaperRecoveryLog.shared.record(.init(.connection, .signal,
+                            code: connected ? "screen_connected" : "screen_disconnected"))
+                    }
+                }
             })
         }
         observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { notification in
@@ -352,7 +413,9 @@ private final class WallpaperConnectionRecovery {
             let check = RecoveryCheck(result)
             log.record(.init(.connection, .checked, runID: id, code: code, check: check))
             Task { @MainActor in
-                PendingCarPlayRecoveryRestart.record(check: check, runID: id, connectedAtStart: connection, source: .connection)
+                let request = PendingCarPlayRecoveryRestart.record(check: check, runID: id,
+                    connectedAtStart: connection, source: .connection)
+                await PendingCarPlayRecoveryRestart.notifyInBackground(request, source: .connection)
                 await log.flush()
                 run.finish()
             }

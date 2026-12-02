@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import UIKit
+import UserNotifications
 
 struct WallpaperRecoveryLogSection: View {
     let appVersion: String
+    @Environment(\.scenePhase) private var phase
+    @State private var notificationStatus: UNAuthorizationStatus?
     @State private var events: [WallpaperRecoveryEvent] = []
     @State private var readFailed = false
     @State private var exporting = false
@@ -26,6 +29,20 @@ struct WallpaperRecoveryLogSection: View {
                 summaryRow("最近补回", event: lastRepair, empty: "暂无补回记录", showResult: true)
             }
             NavigationLink("查看日志") { WallpaperRecoveryTimeline() }
+            if notificationStatus == .notDetermined {
+                Button("允许补回通知") {
+                    Task {
+                        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
+                        await refreshNotificationStatus()
+                    }
+                }
+            } else if notificationStatus == .denied {
+                Button("打开补回通知设置") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+            }
             Button {
                 exportLog()
             } label: {
@@ -41,7 +58,13 @@ struct WallpaperRecoveryLogSection: View {
         } footer: {
             Text("保留最近 14 天内的记录。可离线导出并存储到「文件」。")
         }
-        .task { await refresh() }
+        .task {
+            await refresh()
+            await refreshNotificationStatus()
+        }
+        .onChange(of: phase) { _, state in
+            if state == .active { Task { await refreshNotificationStatus() } }
+        }
         .onReceive(NotificationCenter.default.publisher(for: WallpaperRecoveryLog.didWrite)) { _ in
             Task { await refresh() }
         }
@@ -74,6 +97,10 @@ struct WallpaperRecoveryLogSection: View {
         } catch {
             readFailed = true
         }
+    }
+
+    private func refreshNotificationStatus() async {
+        notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
 
     private func exportLog() {

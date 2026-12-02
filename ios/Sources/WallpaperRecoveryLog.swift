@@ -157,9 +157,15 @@ struct WallpaperRecoveryEvent: Codable, Identifiable, Sendable {
         case .signal:
             switch code {
             case "restart_prompt_accessory": return "已通过配件确认 CarPlay 连接，提示重启"
+            case "restart_prompt_screen": return "已通过 CarPlay 屏幕确认连接，提示重启"
             case "restart_prompt_audio": return "已通过 CarPlay 音频路由确认连接，提示重启"
             case "restart_prompt_unconfirmed": return "未确认 CarPlay 连接，补回后未提示重启"
             case "restart_prompt_pending": return "当前 CarPlay 连接有补回壁纸，等待显示重启提示"
+            case "restart_notification_not_allowed": return "未获得系统通知权限，保留 App 内重启提示"
+            case "restart_notification_requested": return "已向 iOS 提交壁纸补回通知"
+            case "restart_notification_failed": return "壁纸补回成功，系统通知提交失败"
+            case "carplay_screen_connected": return "检测到 CarPlay 屏幕接入"
+            case "carplay_screen_disconnected": return "检测到 CarPlay 屏幕断开"
             case "restart_prompt_inactive": return "补回时界面不便提示重启"
             case "audio_connected": return "检测到 CarPlay 音频路由接入"
             case "audio_disconnected": return "检测到 CarPlay 音频路由断开"
