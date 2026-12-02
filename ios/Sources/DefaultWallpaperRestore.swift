@@ -34,9 +34,11 @@ extension WorkshopModel {
                 work({ CCEngine.restoreDefaults(downloaded) as? [String: Any] ?? [:] }) { result in
                     self.message = result["message"] as? String ?? "恢复失败，请重试。"
                     self.targets = []
+                    self.recordWallpaperOperation("restore_defaults", ok: result["ok"] as? Bool == true)
                     self.makeReport()
                 }
             } catch {
+                recordWallpaperOperation("restore_defaults", ok: false)
                 message = (error as? RestoreError)?.text ?? "无法下载默认壁纸，请检查网络后重试。"
                 busy = false
             }

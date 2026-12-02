@@ -8,21 +8,26 @@ import CryptoKit
 
 @main
 struct CarVistaApp: App {
+    @UIApplicationDelegateAdaptor(WallpaperRecoveryAppDelegate.self) private var recoveryDelegate
     @StateObject private var model = WorkshopModel()
     @StateObject private var updates = AppUpdates.shared
+    @State private var startedServices = false
     @Environment(\.scenePhase) private var scenePhase
     var body: some Scene {
         WindowGroup {
             CanvasHomeView().environmentObject(model)
-                .task {
-                    model.maintainCacheSilently()
-                    await ServiceClient.shared.startup()
-                    await updates.check(automatically: true)
-                }
-                .onChange(of: scenePhase) { _, phase in
+                .onChange(of: scenePhase, initial: true) { _, phase in
                     if phase == .active {
+                        WallpaperBackgroundRecovery.shared.scheduleIfEligible()
                         model.maintainCacheSilently()
-                        Task { await updates.check(automatically: true) }
+                        let firstActivation = !startedServices
+                        startedServices = true
+                        Task {
+                            if firstActivation { await ServiceClient.shared.startup() }
+                            await updates.check(automatically: true)
+                        }
+                    } else if phase == .background {
+                        WallpaperBackgroundRecovery.shared.scheduleIfEligible()
                     }
                 }
                 .sheet(isPresented: $updates.showPrompt) {
@@ -145,7 +150,7 @@ final class WorkshopModel: ObservableObject {
     nonisolated static var library: URL {
         WallpaperStorage.library
     }
-    private let queue = DispatchQueue(label: "carvista.io", qos: .userInitiated)
+    private let queue = wallpaperWorkQueue
 
     init() {
         let width = UserDefaults.standard.integer(forKey: "LMAutoWidth")
@@ -175,27 +180,24 @@ final class WorkshopModel: ObservableObject {
         guard !cacheMaintenanceQueued, !selfChecking else { return }
         if let lastCacheMaintenance, Date().timeIntervalSince(lastCacheMaintenance) < 30 { return }
         cacheMaintenanceQueued = true
-        Task {
-            defer {
-                cacheMaintenanceQueued = false
-                lastCacheMaintenance = Date()
+        let runID = UUID()
+        queue.async {
+            let log = WallpaperRecoveryLog.shared
+            log.record(.init(.foreground, .started, runID: runID))
+            let result = autoreleasepool {
+                CCEngine.maintainWallpaperCache(inBackground: false, cancelled: { false }) as? [String: Any] ?? [:]
             }
-            do {
-                let result = await runCacheMaintenance(defaults: [:])
-                NSLog("CarVista automatic recovery: %@", result)
-            } catch {
-                NSLog("CarVista automatic recovery deferred: %@", String(describing: error))
+            log.record(.init(.foreground, .checked, runID: runID, check: RecoveryCheck(result)))
+            DispatchQueue.main.async {
+                self.cacheMaintenanceQueued = false
+                self.lastCacheMaintenance = Date()
+                WallpaperBackgroundRecovery.shared.scheduleIfEligible()
             }
         }
     }
 
-    private func runCacheMaintenance(defaults: [String: Data]) async -> [String: Any] {
-        await withCheckedContinuation { continuation in
-            queue.async {
-                let result = autoreleasepool { CCEngine.maintainWallpaperCache(defaults) as? [String: Any] ?? [:] }
-                continuation.resume(returning: result)
-            }
-        }
+    func recordWallpaperOperation(_ code: String, ok: Bool, count: Int? = nil) {
+        WallpaperRecoveryLog.shared.record(.init(.manual, .operation, code: code, ok: ok, count: count))
     }
 
     func report(_ type: String, ok: Bool, _ payload: [String: Any]) {
@@ -262,6 +264,7 @@ final class WorkshopModel: ObservableObject {
                 ? self.message : "记录 \(self.targets.count) 个壁纸位置，可替换 \(editable) 个，缺失 \(self.targets.filter(\.missing).count) 个"
             self.makeReport()
             let ok = result["ok"] as? Bool == true
+            if ok { WallpaperBackgroundRecovery.shared.scheduleIfEligible() }
             self.report("scan_result", ok: ok, [
                 "message": self.message, "stage": "scan",
                 "target_count": self.targets.count, "editable_count": editable,
@@ -392,6 +395,7 @@ final class WorkshopModel: ObservableObject {
         work({ CCEngine.unlockWallpapers() as? [String: Any] ?? [:] }) { result in
             self.message = result["message"] as? String ?? "解锁失败"
             self.lastUnlockSummary = self.message
+            self.recordWallpaperOperation("unlock", ok: result["ok"] as? Bool == true, count: result["unlocked"] as? Int)
         }
     }
 
@@ -408,9 +412,11 @@ final class WorkshopModel: ObservableObject {
                 if result["ok"] as? Bool == true { repaired += 1 }
                 details.append("\(target.name)：\(result["message"] as? String ?? "未能完成")")
             }
-            return ["message": "已补回并核对 \(repaired)/\(pending.count) 个文件。\n" + details.joined(separator: "\n")]
+            return ["message": "已补回并核对 \(repaired)/\(pending.count) 个文件。\n" + details.joined(separator: "\n"), "repaired": repaired]
         }) { result in
             self.lastRepairSummary = result["message"] as? String ?? "未能完成补回。"
+            let repaired = result["repaired"] as? Int ?? 0
+            self.recordWallpaperOperation("repair", ok: repaired == pending.count, count: repaired)
             self.scan(deep: true)
         }
     }
@@ -434,6 +440,8 @@ final class WorkshopModel: ObservableObject {
             self.targets = []
             self.makeReport()
             let ok = result["ok"] as? Bool == true
+            self.recordWallpaperOperation("apply", ok: ok, count: ok ? 1 : 0)
+            if ok { WallpaperBackgroundRecovery.shared.scheduleIfEligible() }
             self.report("apply_result", ok: ok, [
                 "message": self.message, "stage": "apply", "completed": ok ? 1 : 0, "total": 1,
                 "target_width": target.width, "target_height": target.height, "mode": target.mode,
@@ -450,6 +458,7 @@ final class WorkshopModel: ObservableObject {
         work({ CCEngine.clearWallpaperImages() as? [String: Any] ?? [:] }) { result in
             self.message = result["message"] as? String ?? "清空壁纸缓存失败"
             self.targets = []
+            self.recordWallpaperOperation("clear", ok: result["ok"] as? Bool == true, count: result["removed"] as? Int)
             self.makeReport()
         }
     }
@@ -460,6 +469,7 @@ final class WorkshopModel: ObservableObject {
         work({ CCEngine.restore(path) as? [String: Any] ?? [:] }) { result in
             self.message = result["message"] as? String ?? "恢复失败"
             self.targets = []
+            self.recordWallpaperOperation("restore", ok: result["ok"] as? Bool == true)
             self.makeReport()
             self.report("restore_result", ok: result["ok"] as? Bool == true, [
                 "message": self.message, "stage": "restore", "app_group": !self.group.isEmpty
@@ -639,6 +649,8 @@ final class WorkshopModel: ObservableObject {
             self.targets = []
             self.makeReport()
             let completed = result["completed"] as? Int ?? 0
+            self.recordWallpaperOperation("apply", ok: completed == targets.count, count: completed)
+            if completed > 0 { WallpaperBackgroundRecovery.shared.scheduleIfEligible() }
             self.report("apply_result", ok: completed == targets.count && !targets.isEmpty, [
                 "message": self.message, "stage": "apply", "completed": completed, "total": targets.count,
                 "target_width": targets.first?.width ?? 0, "target_height": targets.first?.height ?? 0,
@@ -898,8 +910,9 @@ struct HelpView: View {
             } footer: {
                 Text("遇到应用失败时，可直接截取这一区域。解锁只去掉车机壁纸文件上的锁定，不改图片。查找、应用和解锁结果会保留到本次启动结束。")
             }
+            WallpaperRecoveryLogSection(appVersion: model.appVersion)
             Section("报告") {
-                Button("生成诊断报告") { model.makeReport(upload: true) }.disabled(model.busy)
+                Button("生成并上传诊断报告") { model.makeReport(upload: true) }.disabled(model.busy)
                 if !model.reportNote.isEmpty {
                     Text(model.reportNote)
                         .font(.subheadline)

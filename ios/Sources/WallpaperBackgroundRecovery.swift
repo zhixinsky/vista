@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import AVFoundation
+import BackgroundTasks
+import ExternalAccessory
+import UIKit
+
+// Foreground checks, background checks and manual cache operations share this queue.
+let wallpaperWorkQueue = DispatchQueue(label: "carvista.io", qos: .userInitiated)
+
+@MainActor
+final class WallpaperRecoveryAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        WallpaperBackgroundRecovery.shared.register()
+        WallpaperConnectionRecovery.shared.start()
+        return true
+    }
+}
+
+@MainActor
+final class WallpaperBackgroundRecovery {
+    static let shared = WallpaperBackgroundRecovery()
+    private let identifier = "local.carvista.wallpaper-refresh"
+    private let requestIDKey = "CarVistaWallpaperRefreshRequestID"
+    private let log = WallpaperRecoveryLog.shared
+    private var registered = false
+    private var checkingPending = false
+    private var checkingEligibility = false
+
+    func register() {
+        registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
+            guard let refresh = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            MainActor.assumeIsolated { Self.shared.handle(refresh) }
+        }
+        if !registered {
+            log.record(.init(.background, .schedulerError, code: "registration_failed"))
+        }
+    }
+
+    func scheduleIfEligible() {
+        guard registered, !checkingEligibility, !checkingPending else { return }
+        checkingEligibility = true
+        wallpaperWorkQueue.async {
+            let eligible = CCEngine.hasWallpaperRecoveryCopies()
+            DispatchQueue.main.async {
+                self.checkingEligibility = false
+                if eligible { self.schedule() }
+            }
+        }
+    }
+
+    private func schedule() {
+        guard registered, !checkingPending else { return }
+        checkingPending = true
+        let identifier = self.identifier
+        BGTaskScheduler.shared.getPendingTaskRequests { requests in
+            let alreadyScheduled = requests.contains { $0.identifier == identifier }
+            Task { @MainActor in
+                self.checkingPending = false
+                guard !alreadyScheduled else { return }
+                let runID = UUID()
+                let earliest = Date().addingTimeInterval(15 * 60)
+                let request = BGAppRefreshTaskRequest(identifier: self.identifier)
+                request.earliestBeginDate = earliest
+                do {
+                    try BGTaskScheduler.shared.submit(request)
+                    UserDefaults.standard.set(runID.uuidString, forKey: self.requestIDKey)
+                    self.log.record(.init(.background, .requested, runID: runID, earliest: earliest))
+                } catch {
+                    let errorCode = (error as NSError).code
+                    self.log.record(.init(.background, .schedulerError, runID: runID,
+                                          code: "scheduler_\(errorCode)", earliest: earliest))
+                }
+            }
+        }
+    }
+
+    private func handle(_ task: BGAppRefreshTask) {
+        let runID = UserDefaults.standard.string(forKey: requestIDKey).flatMap { UUID(uuidString: $0) } ?? UUID()
+        UserDefaults.standard.removeObject(forKey: requestIDKey)
+        let budget = WallpaperRecoveryBudget()
+        let run = WallpaperRefreshRun(task)
+        task.expirationHandler = {
+            budget.cancel()
+            WallpaperRecoveryLog.shared.record(.init(.background, .expired, runID: runID))
+            Task { @MainActor in run.complete(false) }
+        }
+        log.record(.init(.background, .started, runID: runID,
+                         code: UIApplication.shared.isProtectedDataAvailable ? nil : "protected_data_unavailable"))
+        schedule()
+        let log = self.log
+        wallpaperWorkQueue.async {
+            let result = autoreleasepool {
+                CCEngine.maintainWallpaperCache(inBackground: true, cancelled: budget.isCancelled) as? [String: Any] ?? [:]
+            }
+            let check = RecoveryCheck(result)
+            let completed = !budget.isCancelled() && !check.isFailure
+            log.record(.init(.background, .checked, runID: runID, check: check))
+            Task { @MainActor in
+                await log.flush()
+                run.complete(completed)
+            }
+        }
+    }
+}
+
+@MainActor
+private final class WallpaperRefreshRun {
+    private var task: BGAppRefreshTask?
+
+    init(_ task: BGAppRefreshTask) { self.task = task }
+
+    func complete(_ success: Bool) {
+        guard let task else { return }
+        self.task = nil
+        task.expirationHandler = nil
+        task.setTaskCompleted(success: success)
+    }
+}
+
+private final class WallpaperRecoveryBudget: @unchecked Sendable {
+    private let lock = NSLock()
+    private let deadline = ProcessInfo.processInfo.systemUptime + 22
+    private var cancelled = false
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    func isCancelled() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled || ProcessInfo.processInfo.systemUptime >= deadline
+    }
+}
+
+@MainActor
+private final class WallpaperConnectionRecovery {
+    static let shared = WallpaperConnectionRecovery()
+    private let log = WallpaperRecoveryLog.shared
+    private var observers: [NSObjectProtocol] = []
+    private var connectedSources: Set<String> = []
+    private var lastConnectionCheck: ContinuousClock.Instant?
+    private var recheck: Task<Void, Never>?
+    private var recheckID: UUID?
+
+    func start() {
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        for (name, connected) in [(Notification.Name.EAAccessoryDidConnect, true),
+                                  (.EAAccessoryDidDisconnect, false)] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: nil) { notification in
+                guard let accessory = notification.userInfo?[EAAccessoryKey] as? EAAccessory else { return }
+                let source = "accessory_\(accessory.connectionID)"
+                let confirmed = accessory.protocolStrings.contains { $0.lowercased().contains("carplay") }
+                let code = connected ? "accessory_connected" : "accessory_disconnected"
+                Task { @MainActor in
+                    Self.shared.receive(source: source, code: code, connected: connected, confirmed: confirmed)
+                }
+            })
+        }
+        EAAccessoryManager.shared().registerForLocalNotifications()
+        for (name, code) in [(UIScreen.didConnectNotification, "screen_connected"),
+                             (UIScreen.didDisconnectNotification, "screen_disconnected")] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: nil) { _ in
+                WallpaperRecoveryLog.shared.record(.init(.connection, .signal, code: code))
+            })
+        }
+        observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { notification in
+            let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+            let wasConnected = previous?.outputs.contains(where: { $0.portType == .carAudio }) == true
+            let connected = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .carAudio }
+            guard connected != wasConnected else { return }
+            let code = connected ? "audio_connected" : "audio_disconnected"
+            Task { @MainActor in
+                Self.shared.receive(source: "audio", code: code, connected: connected, confirmed: true)
+            }
+        })
+    }
+
+    private func receive(source: String, code: String, connected: Bool, confirmed: Bool) {
+        guard confirmed || (!connected && connectedSources.contains(source)) else { return }
+        log.record(.init(.connection, .signal, code: code))
+        if !connected {
+            connectedSources.remove(source)
+            if connectedSources.isEmpty {
+                lastConnectionCheck = nil
+                cancelRecheck(code: "connection_ended")
+            }
+            return
+        }
+        guard connectedSources.insert(source).inserted else { return }
+        let clock = ContinuousClock()
+        let now = clock.now
+        if let lastConnectionCheck, lastConnectionCheck.duration(to: now) < .seconds(60) { return }
+        lastConnectionCheck = now
+        cancelRecheck(code: "connection_replaced")
+        WallpaperBackgroundRecovery.shared.scheduleIfEligible()
+
+        let followUpID = UUID()
+        let deadline = now.advanced(by: .seconds(60))
+        let due = Date().addingTimeInterval(60)
+        recheckID = followUpID
+        log.record(.init(.connection, .requested, runID: followUpID, earliest: due))
+        runCheck(id: UUID(), code: "connection_check")
+        recheck = Task {
+            do { try await clock.sleep(until: deadline, tolerance: nil) }
+            catch { return }
+            guard self.recheckID == followUpID else { return }
+            self.recheck = nil
+            self.recheckID = nil
+            if deadline.duration(to: clock.now) > .seconds(120) {
+                self.log.record(.init(.connection, .deferred, runID: followUpID, code: "recheck_missed"))
+                return
+            }
+            self.runCheck(id: followUpID, code: "connection_recheck")
+        }
+    }
+
+    private func cancelRecheck(code: String) {
+        guard let recheckID else { return }
+        recheck?.cancel()
+        recheck = nil
+        self.recheckID = nil
+        log.record(.init(.connection, .deferred, runID: recheckID, code: code))
+    }
+
+    private func runCheck(id: UUID, code: String) {
+        let budget = WallpaperRecoveryBudget()
+        let run = WallpaperConnectionRun()
+        run.identifier = UIApplication.shared.beginBackgroundTask(withName: "CarVista CarPlay wallpaper check") { [weak run] in
+            budget.cancel()
+            WallpaperRecoveryLog.shared.record(.init(.connection, .expired, runID: id))
+            Task { @MainActor in run?.finish() }
+        }
+        if run.identifier == .invalid && UIApplication.shared.applicationState == .background {
+            log.record(.init(.connection, .deferred, runID: id, code: "no_background_time"))
+            return
+        }
+        log.record(.init(.connection, .started, runID: id, code: code))
+        let log = self.log
+        wallpaperWorkQueue.async {
+            let result = autoreleasepool {
+                CCEngine.maintainWallpaperCache(inBackground: true, cancelled: budget.isCancelled) as? [String: Any] ?? [:]
+            }
+            log.record(.init(.connection, .checked, runID: id, code: code, check: RecoveryCheck(result)))
+            Task { @MainActor in
+                await log.flush()
+                run.finish()
+            }
+        }
+    }
+}
+
+@MainActor
+private final class WallpaperConnectionRun {
+    var identifier = UIBackgroundTaskIdentifier.invalid
+
+    func finish() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
+    }
+}
