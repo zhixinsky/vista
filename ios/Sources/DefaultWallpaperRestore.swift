@@ -29,6 +29,7 @@ extension WorkshopModel {
                     }
                 }
                 message = "正在备份并恢复默认壁纸…"
+                PendingCarPlayRecoveryRestart.clear()
                 busy = false
                 let downloaded = images
                 work({ CCEngine.restoreDefaults(downloaded) as? [String: Any] ?? [:] }) { result in

@@ -3,6 +3,19 @@ import XCTest
 @testable import CarVista
 
 final class WallpaperRecoveryLogTests: XCTestCase {
+    @MainActor
+    func testPendingRestartIsLimitedToTheSameUnexpiredCarPlaySession() {
+        let now = Date()
+        let session = CarPlayConnectionEvidence.Session(evidence: .accessory, identifier: "first")
+        let reconnected = CarPlayConnectionEvidence.Session(evidence: .accessory, identifier: "second")
+        let request = PendingCarPlayRecoveryRestart.Request(
+            session: session, count: 2, runID: UUID(), expiresAt: now.addingTimeInterval(30)
+        )
+        XCTAssertTrue(request.matches(session, at: now))
+        XCTAssertFalse(request.matches(reconnected, at: now))
+        XCTAssertFalse(request.matches(session, at: now.addingTimeInterval(30)))
+    }
+
     func testRestartPromptCountUsesOnlyConfirmedCustomRecoveries() {
         let mixed = RecoveryCheck(["repaired": 4, "customRestored": 1, "regeneratedRestored": 2])
         XCTAssertEqual(mixed.restoredCustomWallpaperCount, 3)

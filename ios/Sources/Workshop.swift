@@ -15,6 +15,7 @@ struct CarVistaApp: App {
     @State private var startedServices = false
     @State private var showRecoveryRestart = false
     @State private var recoveredWallpaperCount = 0
+    @State private var recoveryRestartSession: CarPlayConnectionEvidence.Session?
     @Environment(\.scenePhase) private var scenePhase
     var body: some Scene {
         WindowGroup {
@@ -23,15 +24,17 @@ struct CarVistaApp: App {
                     isPresented: $showRecoveryRestart,
                     controller: recoveryRestartController,
                     message: "已补回 \(recoveredWallpaperCount) 张自定义壁纸。请重启 CarPlay 使壁纸生效，期间可能短暂黑屏。",
-                    requiresConnectedCarPlay: true
+                    canRestart: {
+                        guard let recoveryRestartSession else { return false }
+                        return CarPlayConnectionEvidence.currentSession() == recoveryRestartSession
+                    }
                 ))
                 .environmentObject(model)
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     if phase == .active {
                         WallpaperBackgroundRecovery.shared.scheduleIfEligible()
-                        model.maintainCacheSilently { count, runID in
-                            offerRecoveryRestart(count: count, runID: runID)
-                        }
+                        model.maintainCacheSilently()
+                        offerPendingRecoveryRestart()
                         model.refreshHomeCarPlayStatus()
                         let firstActivation = !startedServices
                         startedServices = true
@@ -43,25 +46,35 @@ struct CarVistaApp: App {
                         WallpaperBackgroundRecovery.shared.scheduleIfEligible()
                     }
                 }
-                .sheet(isPresented: $updates.showPrompt) {
+                .onReceive(NotificationCenter.default.publisher(for: PendingCarPlayRecoveryRestart.didChange)) { _ in
+                    offerPendingRecoveryRestart()
+                }
+                .onChange(of: model.busy) { _, busy in
+                    if !busy { offerPendingRecoveryRestart() }
+                }
+                .onChange(of: showRecoveryRestart) { _, showing in
+                    if !showing { offerPendingRecoveryRestart() }
+                }
+                .sheet(isPresented: $updates.showPrompt, onDismiss: offerPendingRecoveryRestart) {
                     NavigationStack { AppUpdateView(prompted: true) }
                 }
         }
     }
 
     @MainActor
-    private func offerRecoveryRestart(count: Int, runID: UUID) {
-        let code: String
-        if UIApplication.shared.applicationState != .active || updates.showPrompt || model.busy || showRecoveryRestart {
-            code = "restart_prompt_inactive"
-        } else if let evidence = CarPlayConnectionEvidence.current() {
-            recoveredWallpaperCount = count
-            showRecoveryRestart = true
-            code = "restart_prompt_\(evidence.rawValue)"
-        } else {
-            code = "restart_prompt_unconfirmed"
+    private func offerPendingRecoveryRestart() {
+        if showRecoveryRestart {
+            if CarPlayConnectionEvidence.currentSession() != recoveryRestartSession { showRecoveryRestart = false }
+            return
         }
-        WallpaperRecoveryLog.shared.record(.init(.foreground, .signal, runID: runID, code: code, count: count))
+        guard UIApplication.shared.applicationState == .active, !updates.showPrompt, !model.busy,
+              let request = PendingCarPlayRecoveryRestart.current() else { return }
+        recoveryRestartSession = request.session
+        recoveredWallpaperCount = request.count
+        PendingCarPlayRecoveryRestart.clear()
+        showRecoveryRestart = true
+        WallpaperRecoveryLog.shared.record(.init(.foreground, .signal, runID: request.runID,
+            code: "restart_prompt_\(request.session.evidence.rawValue)", count: request.count))
     }
 }
 
@@ -247,12 +260,13 @@ final class WorkshopModel: ObservableObject {
         }
     }
 
-    func maintainCacheSilently(onCustomRecovery: (@MainActor @Sendable (Int, UUID) -> Void)? = nil) {
+    func maintainCacheSilently() {
         // Share the mutation queue with scan/apply/restore without blocking the UI.
         guard !cacheMaintenanceQueued, !selfChecking else { return }
         if let lastCacheMaintenance, Date().timeIntervalSince(lastCacheMaintenance) < 30 { return }
         cacheMaintenanceQueued = true
         let runID = UUID()
+        let connection = CarPlayConnectionEvidence.currentSession()
         queue.async {
             let log = WallpaperRecoveryLog.shared
             log.record(.init(.foreground, .started, runID: runID))
@@ -266,9 +280,8 @@ final class WorkshopModel: ObservableObject {
                 self.lastCacheMaintenance = Date()
                 WallpaperBackgroundRecovery.shared.scheduleIfEligible()
                 if check.hasRestoredWallpapers { self.refreshHomeCarPlayStatus() }
-                if check.restoredCustomWallpaperCount > 0 {
-                    onCustomRecovery?(check.restoredCustomWallpaperCount, runID)
-                }
+                PendingCarPlayRecoveryRestart.record(check: check, runID: runID, connectedAtStart: connection,
+                                                    source: .foreground)
             }
         }
     }
@@ -530,6 +543,7 @@ final class WorkshopModel: ObservableObject {
         guard !busy else { return }
         guard hasAccessBackend else { message = accessPreparationMessage; return }
         message = "正在清空壁纸缓存…"
+        PendingCarPlayRecoveryRestart.clear()
         work({ CCEngine.clearWallpaperImages() as? [String: Any] ?? [:] }) { result in
             self.message = result["message"] as? String ?? "清空壁纸缓存失败"
             self.targets = []
@@ -540,6 +554,7 @@ final class WorkshopModel: ObservableObject {
     func restore(_ backup: [String: Any]) {
         guard !busy, let path = backup["path"] as? String else { return }
         message = "正在恢复并校验…"
+        PendingCarPlayRecoveryRestart.clear()
         work({ CCEngine.restore(path) as? [String: Any] ?? [:] }) { result in
             self.message = result["message"] as? String ?? "恢复失败"
             self.targets = []

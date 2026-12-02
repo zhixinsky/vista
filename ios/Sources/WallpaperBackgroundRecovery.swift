@@ -4,22 +4,100 @@ import BackgroundTasks
 import ExternalAccessory
 import UIKit
 
-enum CarPlayConnectionEvidence: String {
+enum CarPlayConnectionEvidence: String, Codable, Sendable {
     case accessory, audio
 
+    struct Session: Codable, Equatable, Sendable {
+        let evidence: CarPlayConnectionEvidence
+        let identifier: String
+    }
+
+    // An audio port identifier alone does not distinguish two separate connections.
+    @MainActor private static var audioSessionID = UUID()
+
     @MainActor
-    static func current() -> Self? {
-        if EAAccessoryManager.shared().connectedAccessories.contains(where: { accessory in
+    static func audioDisconnected() {
+        audioSessionID = UUID()
+    }
+
+    @MainActor
+    static func currentSession() -> Session? {
+        if let accessory = EAAccessoryManager.shared().connectedAccessories.first(where: { accessory in
             accessory.isConnected && accessory.protocolStrings.contains(where: { identifier in
                 identifier.lowercased().split(separator: ".").contains("carplay")
             })
-        }) { return .accessory }
+        }) {
+            return Session(evidence: .accessory, identifier: String(accessory.connectionID))
+        }
 
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
-        if outputs.contains(where: { $0.portType == .carAudio && $0.portName.localizedCaseInsensitiveContains("CarPlay") }) {
-            return .audio
+        if let output = outputs.first(where: { $0.portType == .carAudio && $0.portName.localizedCaseInsensitiveContains("CarPlay") }) {
+            return Session(evidence: .audio, identifier: "\(audioSessionID.uuidString):\(output.uid)")
         }
         return nil
+    }
+}
+
+@MainActor
+enum PendingCarPlayRecoveryRestart {
+    struct Request: Codable {
+        let session: CarPlayConnectionEvidence.Session
+        let count: Int
+        let runID: UUID
+        let expiresAt: Date
+
+        func matches(_ connection: CarPlayConnectionEvidence.Session, at date: Date) -> Bool {
+            session == connection && date < expiresAt
+        }
+    }
+
+    static let didChange = Notification.Name("CarVistaPendingCarPlayRecoveryRestartChanged")
+    private static let key = "CarVistaPendingCarPlayRecoveryRestart"
+
+    static func record(check: RecoveryCheck, runID: UUID, connectedAtStart: CarPlayConnectionEvidence.Session?,
+                       source: RecoverySource) {
+        let count = check.restoredCustomWallpaperCount
+        guard count > 0 else { return }
+        guard let session = connectedAtStart, session == CarPlayConnectionEvidence.currentSession() else {
+            WallpaperRecoveryLog.shared.record(.init(source, .signal, runID: runID,
+                code: "restart_prompt_unconfirmed", count: count))
+            return
+        }
+        let outstanding = current()
+        let request = Request(session: session, count: (outstanding?.count ?? 0) + count, runID: runID,
+                              expiresAt: Date().addingTimeInterval(30 * 60))
+        guard let data = try? JSONEncoder().encode(request) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+        WallpaperRecoveryLog.shared.record(.init(source, .signal, runID: runID,
+            code: "restart_prompt_pending", count: count))
+        NotificationCenter.default.post(name: didChange, object: nil)
+    }
+
+    static func current() -> Request? {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let request = try? JSONDecoder().decode(Request.self, from: data) else { return nil }
+        if request.expiresAt <= Date() {
+            clear()
+            return nil
+        }
+        guard let session = CarPlayConnectionEvidence.currentSession() else { return nil }
+        guard request.matches(session, at: Date()) else {
+            clear()
+            return nil
+        }
+        return request
+    }
+
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+
+    static func connectionChanged(audioDisconnected: Bool) {
+        if audioDisconnected { CarPlayConnectionEvidence.audioDisconnected() }
+        let session = CarPlayConnectionEvidence.currentSession()
+        if session == nil || (audioDisconnected && session?.evidence == .audio) { clear() }
+        else { _ = current() }
+        NotificationCenter.default.post(name: didChange, object: nil)
     }
 }
 
@@ -101,6 +179,7 @@ final class WallpaperBackgroundRecovery {
         let runID = UserDefaults.standard.string(forKey: requestIDKey).flatMap { UUID(uuidString: $0) } ?? UUID()
         UserDefaults.standard.removeObject(forKey: requestIDKey)
         let budget = WallpaperRecoveryBudget()
+        let connection = CarPlayConnectionEvidence.currentSession()
         let run = WallpaperRefreshRun(task)
         task.expirationHandler = {
             budget.cancel()
@@ -119,6 +198,7 @@ final class WallpaperBackgroundRecovery {
             let completed = !budget.isCancelled() && !check.isFailure
             log.record(.init(.background, .checked, runID: runID, check: check))
             Task { @MainActor in
+                PendingCarPlayRecoveryRestart.record(check: check, runID: runID, connectedAtStart: connection, source: .background)
                 await log.flush()
                 run.complete(completed)
             }
@@ -205,6 +285,7 @@ private final class WallpaperConnectionRecovery {
     private func receive(source: String, code: String, connected: Bool, confirmed: Bool) {
         guard confirmed || (!connected && connectedSources.contains(source)) else { return }
         log.record(.init(.connection, .signal, code: code))
+        PendingCarPlayRecoveryRestart.connectionChanged(audioDisconnected: source == "audio" && !connected)
         if !connected {
             connectedSources.remove(source)
             if connectedSources.isEmpty {
@@ -251,6 +332,7 @@ private final class WallpaperConnectionRecovery {
 
     private func runCheck(id: UUID, code: String) {
         let budget = WallpaperRecoveryBudget()
+        let connection = CarPlayConnectionEvidence.currentSession()
         let run = WallpaperConnectionRun()
         run.identifier = UIApplication.shared.beginBackgroundTask(withName: "CarVista CarPlay wallpaper check") { [weak run] in
             budget.cancel()
@@ -267,8 +349,10 @@ private final class WallpaperConnectionRecovery {
             let result = autoreleasepool {
                 CCEngine.maintainWallpaperCache(inBackground: true, cancelled: budget.isCancelled) as? [String: Any] ?? [:]
             }
-            log.record(.init(.connection, .checked, runID: id, code: code, check: RecoveryCheck(result)))
+            let check = RecoveryCheck(result)
+            log.record(.init(.connection, .checked, runID: id, code: code, check: check))
             Task { @MainActor in
+                PendingCarPlayRecoveryRestart.record(check: check, runID: id, connectedAtStart: connection, source: .connection)
                 await log.flush()
                 run.finish()
             }
