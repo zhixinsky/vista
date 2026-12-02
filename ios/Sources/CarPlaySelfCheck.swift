@@ -100,11 +100,7 @@ struct CarPlaySelfCheckView: View {
         }
     }
     private var deviceDescription: String {
-        let identifier = ServiceClient.machine
-        guard let name = IPhoneModelNames.byIdentifier[identifier] else {
-            return identifier.isEmpty ? UIDevice.current.model : identifier
-        }
-        return "\(name) · \(identifier)"
+        IPhoneModelNames.byIdentifier[ServiceClient.machine] ?? UIDevice.current.model
     }
     private func start() { model.runSelfCheck() }
     private func row(_ title: String, detail: String, good: Bool?) -> some View {
