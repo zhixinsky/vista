@@ -2,7 +2,7 @@ name: CarVista
 options:
   bundleIdPrefix: local.carvista
   deploymentTarget:
-    iOS: '17.0'
+    iOS: '26.0'
 targets:
   CarVista:
     type: application
@@ -11,9 +11,6 @@ targets:
       - Sources
       - path: BuiltinWallpapers
         type: folder
-        buildPhase: resources
-      - path: Vendor/KernelDirect/Sources/KernelDirect
-      - path: Vendor/KernelDirect-LICENSE.txt
         buildPhase: resources
       - path: Vendor/WQFiles
         excludes: [LICENSE, tests]
@@ -44,7 +41,7 @@ targets:
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_ENTITLEMENTS: CarVista.entitlements
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge.h
-        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Vendor/WQFiles $(SRCROOT)/Vendor/KernelDirect/Sources/KernelDirect/include"
+        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Vendor/WQFiles"
         CLANG_ENABLE_OBJC_ARC: YES
   CarVistaModelTests:
     type: bundle.unit-test

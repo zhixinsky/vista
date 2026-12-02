@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "CCEngine.h"
-#import "CCKernelSession.h"
 #import "WQAccess.h"
 #import <dlfcn.h>
 #import <CommonCrypto/CommonDigest.h>
@@ -279,16 +278,7 @@ static NSString *CCRootForPath(NSString *path);
     CCSetup();
     WQScanCancellation *scan = WQScanCancellation.new;
     @synchronized (CCEngine.class) { CCScan = scan; }
-    NSInteger systemMajor = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
-    if ((systemMajor == 17 || systemMajor == 18) && ![CCKernelSession isCandidate])
-        return CCFail(@"当前系统或机型不在 iOS 17.0–17.7.x / 18.0–18.7.1 方案范围内。");
-    // Explicit discover/self-check calls share the iOS 17/18 session.
-    // iOS 26/27 never enter this branch and retain WQFiles authorization.
-    if ([CCKernelSession isCandidate] && ![CCKernelSession isReady]) {
-        NSDictionary *session = [CCKernelSession prepare];
-        if (![session[@"ok"] boolValue]) return session;
-    }
-    if (![CCKernelSession isReady] && !wq_app_group().length) return CCFail(@"签名未提供 App Group。请用支持 App Group 的签名方式重新安装；通配符证书通常不满足要求。");
+    if (!wq_app_group().length) return CCFail(@"签名未提供 App Group。请用支持 App Group 的签名方式重新安装；通配符证书通常不满足要求。");
     CCAllowFullScan = allowFullScan;
     @synchronized (CCRoots) { [CCRoots removeAllObjects]; }
     NSString *remembered = [NSUserDefaults.standardUserDefaults stringForKey:@"CCContainer"];
@@ -317,20 +307,7 @@ static NSString *CCRootForPath(NSString *path);
         else [candidates addObject:canonical];
     }
     if (!candidates.count && !CCRoots.count) {
-        NSArray *containers;
-        if ([CCKernelSession isReady]) {
-            // A prepared native-access session does not use App Group tokens.
-            NSArray *names = wq_list(CCParent, NULL);
-            NSMutableArray *nativePaths = NSMutableArray.new;
-            for (NSString *name in names) {
-                if (scan.isCancelled) break;
-                if ([[NSUUID alloc] initWithUUIDString:name])
-                    [nativePaths addObject:[CCParent stringByAppendingPathComponent:name]];
-            }
-            containers = nativePaths;
-        } else {
-            containers = wq_enumerate(CCParent, 0, scan, nil);
-        }
+        NSArray *containers = wq_enumerate(CCParent, 0, scan, nil);
         wq_load_display_names();
         for (NSString *path in containers) {
             if (scan.isCancelled) break;
@@ -1025,10 +1002,6 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
     for (NSUInteger i = 0; names.count > 20 && i < names.count - 20; i++) [fm removeItemAtPath:[directory stringByAppendingPathComponent:names[i]] error:nil];
 }
 + (NSDictionary *)selfCheck {
-    if ([CCKernelSession isCandidate]) {
-        NSDictionary *session = [CCKernelSession prepare];
-        if (![session[@"ok"] boolValue]) return session;
-    }
     NSDictionary *scan = [self discover:NO];
     NSString *root = scan[@"root"];
     NSMutableDictionary *result = [scan mutableCopy];
@@ -1077,8 +1050,7 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
     CCSetup();
     NSString *root = [NSUserDefaults.standardUserDefaults stringForKey:@"CCContainer"];
     if (!root.length) { result[@"status"] = @"no_target"; return result; }
-    if (([CCKernelSession isCandidate] && ![CCKernelSession isReady]) ||
-        (![CCKernelSession isReady] && !wq_app_group().length)) {
+    if (!wq_app_group().length) {
         result[@"status"] = @"backend_unavailable";
         return result;
     }

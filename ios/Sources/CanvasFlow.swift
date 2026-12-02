@@ -702,7 +702,11 @@ struct ApplyWallpaperView: View {
                 Text("使用本机副本补回缺失位置。副本可能是原始壁纸，补回后可重新选择图片；已有文件不会被覆盖。")
             }
             .interactiveDismissDisabled(model.busy)
-            .task { if model.targets.isEmpty && !model.busy && model.hasAccessBackend { model.scan(deep: false) } }
+            .task {
+                guard model.targets.isEmpty,
+                      !model.busy, model.hasAccessBackend else { return }
+                model.scan(deep: false)
+            }
             .sheet(isPresented: $confirmation) {
                 NavigationStack {
                     List {
@@ -962,7 +966,11 @@ struct CacheBrowserView: View {
                 }
             }
             .toolbar { Button("刷新") { model.scan(deep: false) }.disabled(model.busy || !model.hasAccessBackend) }
-            .task { if model.targets.isEmpty && !model.busy && model.hasAccessBackend { model.scan(deep: false) } }
+            .task {
+                guard model.targets.isEmpty,
+                      !model.busy, model.hasAccessBackend else { return }
+                model.scan(deep: false)
+            }
     }
 
     private func cacheColumn(_ targets: [WallpaperTarget]) -> some View {
@@ -1190,14 +1198,12 @@ private struct SupportedVersionsView: View {
     var body: some View {
         List {
             Section {
-                versionRow("iOS 17.0–17.7.x", note: "无需带组")
-                versionRow("iOS 18.0–18.7.1", note: "无需带组")
-                versionRow("iOS 26.0–27.2", note: "需要带组")
-                versionRow("iOS 27.3 beta 1", note: "需要带组")
+                versionRow("iOS 26.0–27.2.x", note: "需要 App Group")
+                versionRow("iOS 27.3 beta 1", note: "需要 App Group")
             } header: {
                 Text("支持范围")
             } footer: {
-                Text("27.3 仅限 beta 1（24C5037i）。17/18 适配 iPhone XS/XR 至 16 系列，暂不含 iPad。其他版本暂不支持。")
+                Text(CarPlayCompatibility.supportDetails)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -1242,7 +1248,8 @@ private struct SupportedVersionsView: View {
         defer { loading = false }
         do {
             let feed = try await ServiceClient.shared.compatibility()
-            versions = feed.versions ?? Array(Set(feed.items.map(\.system))).sorted(by: >)
+            let reported = feed.versions ?? Array(Set(feed.items.map(\.system))).sorted(by: >)
+            versions = reported.filter(CarPlayCompatibility.canDisplaySuccessRecord)
         }
         catch { failed = true }
     }

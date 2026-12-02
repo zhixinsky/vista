@@ -67,6 +67,11 @@ final class WorkshopModel: ObservableObject {
 
     func runSelfCheck() {
         guard !busy, !selfChecking else { return }
+        guard supportsCarPlaySystem else {
+            selfCheckResult = ["ok": false, "message": accessPreparationMessage]
+            selfCheckDate = Date()
+            return
+        }
         selfChecking = true
         selfCheckResult = nil
         let started = ProcessInfo.processInfo.systemUptime
@@ -107,23 +112,16 @@ final class WorkshopModel: ObservableObject {
     @Published private(set) var lastApplySummary: String?
     @Published private(set) var lastUnlockSummary: String?
     let group = CCEngine.appGroup()
-    var kernelBackendCandidate: Bool {
-        CarPlayCompatibility.candidateBackend(version: UIDevice.current.systemVersion,
-            build: ServiceClient.systemBuild, machine: ServiceClient.machine) == .kernelDirect
+    var supportsCarPlaySystem: Bool {
+        CarPlayCompatibility.supported(version: UIDevice.current.systemVersion, build: ServiceClient.systemBuild)
     }
-    var hasAccessBackend: Bool {
-        guard let backend = CarPlayCompatibility.candidateBackend(version: UIDevice.current.systemVersion,
-            build: ServiceClient.systemBuild, machine: ServiceClient.machine) else { return false }
-        return backend == .kernelDirect || (!group.isEmpty &&
-            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil)
+    var hasAppGroup: Bool {
+        !group.isEmpty && FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil
     }
+    var hasAccessBackend: Bool { supportsCarPlaySystem && hasAppGroup }
     var accessPreparationMessage: String {
-        guard let backend = CarPlayCompatibility.candidateBackend(version: UIDevice.current.systemVersion,
-            build: ServiceClient.systemBuild, machine: ServiceClient.machine) else {
-            return "当前系统或机型不在适配范围内，重新签名不会改变兼容性。"
-        }
-        if backend == .kernelDirect { return "请先运行 CarPlay 自检，确认内核会话及目标目录的实际访问状态。" }
-        if group.isEmpty { return "当前安装缺少 App Group，请使用提供 App Group 的签名方式重新安装。" }
+        guard supportsCarPlaySystem else { return CarPlayCompatibility.supportSummary + "。" }
+        if group.isEmpty { return "当前安装缺少 App Group，请用提供 App Group 的签名方式重新安装。" }
         return "App Group 已声明，但系统未返回对应容器，请检查签名配置。"
     }
     let requiredCacheColors = 6
@@ -139,8 +137,7 @@ final class WorkshopModel: ObservableObject {
     }
     var appGroupStatus: String {
         guard !group.isEmpty else { return "未声明" }
-        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) == nil
-            ? "已声明，系统未返回容器" : "已声明，系统已返回容器"
+        return hasAppGroup ? "已声明，系统已返回容器" : "已声明，系统未返回容器"
     }
     var appVersion: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"

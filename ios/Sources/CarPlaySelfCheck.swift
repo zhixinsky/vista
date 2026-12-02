@@ -4,7 +4,6 @@ import SwiftUI
 struct CarPlayStatusCard: View {
     @EnvironmentObject private var model: WorkshopModel
     @State private var showCheck = false
-    private var supported: Bool { CarPlayCompatibility.supported(version: UIDevice.current.systemVersion, build: ServiceClient.systemBuild, machine: ServiceClient.machine) }
     private var ready: Bool { model.carPlayReady }
     private var status: String {
         if model.selfChecking { return "正在检测" }
@@ -42,7 +41,7 @@ struct CarPlaySelfCheckView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let cyan = CanvasTheme.accent
-    private var supported: Bool { CarPlayCompatibility.supported(version: UIDevice.current.systemVersion, build: ServiceClient.systemBuild, machine: ServiceClient.machine) }
+    private var supported: Bool { model.supportsCarPlaySystem }
     private var result: [String: Any] { model.selfCheckResult ?? [:] }
     private var evidence: [String: Any] { result["evidence"] as? [String: Any] ?? [:] }
     private var mapped: [String: Any] { evidence["mappedCache"] as? [String: Any] ?? [:] }
@@ -65,7 +64,7 @@ struct CarPlaySelfCheckView: View {
                         row("设备信息", detail: deviceDescription, good: true)
                         row("CarVista 版本", detail: model.appVersion, good: true)
                         row("系统兼容性", detail: "iOS \(UIDevice.current.systemVersion)", good: supported)
-                        row("App Group", detail: model.kernelBackendCandidate ? "17.0–17.7.x / 18.0–18.7.1 内核方案不要求带组" : model.appGroupStatus, good: model.kernelBackendCandidate || (!model.group.isEmpty && FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: model.group) != nil))
+                        row("App Group", detail: model.appGroupStatus, good: model.hasAppGroup)
                         row("实际访问权限", detail: checked ? readable ? "目标壁纸目录可列出" : "尚未确认可读取目标壁纸目录" : "等待检索", good: checked ? readable : nil)
                         row("CarPlay 容器", detail: checked ? model.root.isEmpty ? "未定位，请重新检测" : "已定位并确认身份" : "等待检索", good: checked ? !model.root.isEmpty : nil)
                         row("壁纸缓存", detail: cacheDetail,
@@ -74,7 +73,7 @@ struct CarPlaySelfCheckView: View {
                     if checked && !ready && !model.hasRequiredCacheColors {
                         VStack(alignment: .leading, spacing: 10) {
                             Label("下一步", systemImage: "arrow.right.circle").font(.headline)
-                            Text((result["message"] as? String).flatMap { result["ok"] as? Bool == false ? $0 : nil } ?? (!supported ? "当前系统不在支持范围内。27.3 仅支持 beta 1（24C5037i）。" : !model.hasAccessBackend ? "当前安装没有提供 App Group，请使用支持 App Group 的方式重新签名安装。" : "请连接 CarPlay，在车机设置中切换不同颜色的系统壁纸，再返回重新检测。"))
+                            Text((result["message"] as? String).flatMap { result["ok"] as? Bool == false ? $0 : nil } ?? (!model.hasAccessBackend ? model.accessPreparationMessage : "请连接 CarPlay，在车机设置中切换不同颜色的系统壁纸，再返回重新检测。"))
                                 .font(.subheadline).foregroundStyle(.secondary)
                             if model.hasAccessBackend && count == 0 {
                                 Button("继续定位容器") { model.scan(deep: true) }.disabled(model.busy)
@@ -92,7 +91,8 @@ struct CarPlaySelfCheckView: View {
             .toolbar { Button("关闭") { dismiss() } }
             .safeAreaInset(edge: .bottom) {
                 HStack {
-                    Button(model.selfChecking ? "正在检测…" : "重新检测") { start() }.buttonStyle(.borderedProminent).disabled(model.busy || model.selfChecking)
+                    Button(model.selfChecking ? "正在检测…" : "重新检测") { start() }
+                        .buttonStyle(.borderedProminent).disabled(model.busy || model.selfChecking)
                 }.padding().frame(maxWidth: .infinity).background(.ultraThinMaterial)
             }
             .task { start() }

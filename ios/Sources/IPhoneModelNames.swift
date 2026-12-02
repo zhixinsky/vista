@@ -1,5 +1,5 @@
 enum IPhoneModelNames {
-    // Hardware identifiers checked against DeviceKit. iOS 17 starts at XS/XR.
+    // Hardware identifiers checked against DeviceKit.
     static let byIdentifier: [String: String] = [
         "iPhone11,2": "iPhone XS",
         "iPhone11,4": "iPhone XS Max",
