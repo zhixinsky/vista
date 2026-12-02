@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import UIKit
-import UserNotifications
 
 struct WallpaperRecoveryLogSection: View {
+    private struct ExportFile: Identifiable {
+        let url: URL
+        var id: URL { url }
+    }
+
     let appVersion: String
-    @Environment(\.scenePhase) private var phase
-    @State private var notificationStatus: UNAuthorizationStatus?
     @State private var events: [WallpaperRecoveryEvent] = []
     @State private var readFailed = false
     @State private var exporting = false
     @State private var exportFailed = false
-    @State private var exportURL: URL?
-    @State private var sharing = false
+    @State private var exportFile: ExportFile?
+    @State private var temporaryExportURL: URL?
 
     var body: some View {
         Section {
@@ -29,20 +31,6 @@ struct WallpaperRecoveryLogSection: View {
                 summaryRow("最近补回", event: lastRepair, empty: "暂无补回记录", showResult: true)
             }
             NavigationLink("查看日志") { WallpaperRecoveryTimeline() }
-            if notificationStatus == .notDetermined {
-                Button("允许补回通知") {
-                    Task {
-                        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
-                        await refreshNotificationStatus()
-                    }
-                }
-            } else if notificationStatus == .denied {
-                Button("打开补回通知设置") {
-                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
-                }
-            }
             Button {
                 exportLog()
             } label: {
@@ -52,24 +40,18 @@ struct WallpaperRecoveryLogSection: View {
                     Label("导出日志", systemImage: "square.and.arrow.up")
                 }
             }
-            .disabled(exporting)
+            .disabled(exporting || temporaryExportURL != nil)
         } header: {
             Text("壁纸恢复日志")
         } footer: {
             Text("保留最近 14 天内的记录。可离线导出并存储到「文件」。")
         }
-        .task {
-            await refresh()
-            await refreshNotificationStatus()
-        }
-        .onChange(of: phase) { _, state in
-            if state == .active { Task { await refreshNotificationStatus() } }
-        }
+        .task { await refresh() }
         .onReceive(NotificationCenter.default.publisher(for: WallpaperRecoveryLog.didWrite)) { _ in
             Task { await refresh() }
         }
-        .sheet(isPresented: $sharing, onDismiss: removeExport) {
-            if let exportURL { RecoveryLogShareSheet(url: exportURL) }
+        .sheet(item: $exportFile, onDismiss: removeExport) { file in
+            RecoveryLogShareSheet(url: file.url)
         }
         .alert("暂时无法导出日志", isPresented: $exportFailed) {
             Button("好", role: .cancel) {}
@@ -99,10 +81,6 @@ struct WallpaperRecoveryLogSection: View {
         }
     }
 
-    private func refreshNotificationStatus() async {
-        notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-    }
-
     private func exportLog() {
         exporting = true
         let iOSVersion = UIDevice.current.systemVersion
@@ -111,8 +89,9 @@ struct WallpaperRecoveryLogSection: View {
             do {
                 let snapshot = try await WallpaperRecoveryLog.shared.snapshot()
                 let report = WallpaperRecoveryExport(events: snapshot, appVersion: appVersion, iOSVersion: iOSVersion)
-                exportURL = try await Task.detached(priority: .utility) { try report.writeTemporaryFile() }.value
-                sharing = true
+                let url = try await Task.detached(priority: .utility) { try report.writeTemporaryFile() }.value
+                temporaryExportURL = url
+                exportFile = ExportFile(url: url)
             } catch {
                 exportFailed = true
             }
@@ -120,8 +99,8 @@ struct WallpaperRecoveryLogSection: View {
     }
 
     private func removeExport() {
-        if let exportURL { try? FileManager.default.removeItem(at: exportURL) }
-        exportURL = nil
+        if let temporaryExportURL { try? FileManager.default.removeItem(at: temporaryExportURL) }
+        temporaryExportURL = nil
     }
 }
 
