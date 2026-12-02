@@ -75,7 +75,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(export.exists)
         XCTAssertFalse(export.isEnabled)
     }
-    func testCarPlaySelfCheckHistorySurvivesRelaunch() throws {
+    func testCarPlayHomeRechecksAfterRelaunch() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-CCGuideSeen", "YES", "-CarVistaOfflineCatalog"]
         app.launch()
@@ -98,13 +98,16 @@ final class NavigationTests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssertTrue(app.navigationBars["壁纸"].waitForExistence(timeout: 15))
-        let lastCheck = app.staticTexts["carplay.lastCheck"]
+        let status = app.descendants(matching: .any)["carplay.homeStatus"].firstMatch
         for _ in 0..<6 {
-            if lastCheck.isHittable { break }
+            if status.isHittable { break }
             app.swipeUp()
         }
-        XCTAssertTrue(lastCheck.exists)
-        XCTAssertTrue(app.staticTexts["待复查"].exists)
+        let refreshed = NSPredicate { _, _ in
+            status.exists && (status.label.contains("已准备好") || status.label.contains("需要处理"))
+        }
+        let refreshResult = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: refreshed, object: status)], timeout: 15)
+        XCTAssertEqual(refreshResult, .completed)
     }
     func testCarPlayRestartDialogCanBeCancelled() throws {
         let app = XCUIApplication()

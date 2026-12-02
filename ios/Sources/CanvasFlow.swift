@@ -644,11 +644,19 @@ struct ApplyWallpaperView: View {
     @State private var repairTargets: [WallpaperTarget] = []
     @State private var confirmRepair = false
     @State private var confirmation = false
+    @State private var confirmedReplacement = false
+    @State private var showRestart = false
+    @StateObject private var restartController = RespringController()
     @State private var completed: Int?
     @State private var targetName = ""
     @State private var resultMessage = ""
     private var finished: Bool { completed == selected.count && !selected.isEmpty }
     private var modes: Set<String> { Set(entries.map(\.mode)) }
+    private var restartMessage: String {
+        guard let completed else { return "" }
+        let count = finished ? "\(completed)" : "\(completed)/\(selected.count)"
+        return "已写入 \(count) 张壁纸。请重启 CarPlay 使壁纸生效，期间可能短暂黑屏。"
+    }
     var body: some View {
         List {
             Section {
@@ -658,7 +666,11 @@ struct ApplyWallpaperView: View {
                         .font(.headline)
                     Text(resultMessage).font(.subheadline)
                     if completed > 0 {
-                        WallpaperRefreshButton()
+                        Button { showRestart = true } label: {
+                            Label("重启 CarPlay", systemImage: "arrow.clockwise")
+                        }
+                        .disabled(model.busy || restartController.active)
+                        .accessibilityIdentifier("wallpaper.refresh")
                     }
                 } else {
                     Text("选择要替换的车机壁纸。原壁纸会自动备份。")
@@ -707,7 +719,9 @@ struct ApplyWallpaperView: View {
                       !model.busy, model.hasAccessBackend else { return }
                 model.scan(deep: false)
             }
-            .sheet(isPresented: $confirmation) {
+            .modifier(CarPlayRestartPrompt(isPresented: $showRestart, controller: restartController,
+                                          message: restartMessage))
+            .sheet(isPresented: $confirmation, onDismiss: applyConfirmedReplacement) {
                 NavigationStack {
                     List {
                         if let entry = entries.first, let image = UIImage(contentsOfFile: entry.preview.path) {
@@ -724,17 +738,24 @@ struct ApplyWallpaperView: View {
                             ToolbarItem(placement: .cancellationAction) { Button("取消") { confirmation = false } }
                             ToolbarItem(placement: .confirmationAction) {
                                 Button("确认替换") {
+                                    confirmedReplacement = true
                                     confirmation = false
-                                    completed = nil
-                                    model.applyBatch(entries: entries, targets: selected) { count in
-                                        completed = count
-                                        resultMessage = model.message
-                                    }
                             }.disabled(model.busy)
                             }
                         }
                 }
             }
+    }
+
+    private func applyConfirmedReplacement() {
+        guard confirmedReplacement else { return }
+        confirmedReplacement = false
+        completed = nil
+        model.applyBatch(entries: entries, targets: selected) { count in
+            completed = count
+            resultMessage = model.message
+            showRestart = count > 0
+        }
     }
 
     private func choose(_ targets: [WallpaperTarget], name: String) {
@@ -1114,7 +1135,7 @@ struct CanvasGuideView: View {
         ("生成车机壁纸缓存", "停车后，在车机 CarPlay 的“设置 → 壁纸”中切换几张内置图片壁纸。不同系统的排列可能不同。"),
         ("选择照片", "在“壁纸”里选相册照片，或点“精选壁纸”查看大家共享的壁纸。需要裁剪时点“裁剪”。"),
         ("选择目标并应用", "点“应用到 CarPlay”即可生成文件并选择替换目标，原文件会自动备份。我的壁纸在底部菜单，壁纸缓存在“我的壁纸”右上角菜单里。"),
-        ("重启 CarPlay", "替换后点“重启 CarPlay”，再连接车机确认壁纸。若仍显示旧图，请重启 iPhone。需要还原时，可打开“备份与恢复”。")]
+        ("重启 CarPlay", "替换完成后，在弹窗中点“重启”，再连接车机确认壁纸。若仍显示旧图，请重启 iPhone。需要还原时，可打开“备份与恢复”。")]
     var body: some View {
         NavigationStack {
             List {

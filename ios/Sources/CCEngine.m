@@ -1005,7 +1005,11 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
     NSDictionary *scan = [self discover:NO];
     NSString *root = scan[@"root"];
     NSMutableDictionary *result = [scan mutableCopy];
-    if (root.length) result[@"evidence"] = CCWallpaperEvidence(root);
+    if (root.length && CCRegisterRoot(root)) {
+        // Keep the verified location even when CarPlay has not generated wallpaper files yet.
+        [NSUserDefaults.standardUserDefaults setObject:CCCanonical(root) forKey:@"CCContainer"];
+        result[@"evidence"] = CCWallpaperEvidence(root);
+    }
     NSUInteger copies = 0;
     NSDictionary *records = CCRepairRecords();
     for (NSString *path in records) {
@@ -1014,6 +1018,47 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
     }
     result[@"validRepairCopies"] = @(copies);
     return result;
+}
+// Read only current mapped cache files; never perform a full container scan.
++ (NSArray<NSDictionary *> *)availableWallpaperFiles {
+    if (!wq_app_group().length) return nil;
+    CCSetup();
+    NSString *root = [NSUserDefaults.standardUserDefaults stringForKey:@"CCContainer"];
+    if (!root.length || !CCRegisterRoot(root)) {
+        root = nil;
+        for (NSString *candidate in wq_ls_container_paths(nil)) {
+            if (!CCRegisterRoot(candidate)) continue;
+            root = candidate;
+            break;
+        }
+    }
+    if (!root.length) return nil;
+
+    NSString *directory = CCWallpaperDirectory(root);
+    struct stat info;
+    errno = 0;
+    if (!wq_stat(directory, &info)) return errno == ENOENT ? @[] : nil;
+    if (!S_ISDIR(info.st_mode)) return nil;
+    NSArray *names = wq_list(directory, NULL);
+    if (!names) return nil;
+
+    NSMutableArray *files = NSMutableArray.new;
+    NSUInteger inspected = 0;
+    for (NSString *name in names) {
+        if (!CCWallpaperName(name)) continue;
+        if (++inspected > 200) break;
+        @autoreleasepool {
+            NSString *path = [directory stringByAppendingPathComponent:name];
+            if (!CCAllowed(path)) continue;
+            NSDictionary *version = wq_file_version(path);
+            if (!version) continue;
+            UIImage *image = CCDecode(wq_read(path, 0, NULL));
+            if (!image.CGImage || ![version isEqual:wq_file_version(path)]) continue;
+            [files addObject:@{@"name":name, @"width":@(CGImageGetWidth(image.CGImage)),
+                @"height":@(CGImageGetHeight(image.CGImage))}];
+        }
+    }
+    return files;
 }
 + (NSArray *)wallpaperDiagnosticHistory {
     NSMutableArray *records = NSMutableArray.new;

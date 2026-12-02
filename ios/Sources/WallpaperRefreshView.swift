@@ -4,7 +4,6 @@ import WebKit
 
 struct WallpaperRefreshButton: View {
     @EnvironmentObject private var model: WorkshopModel
-    @Environment(\.scenePhase) private var phase
     @StateObject private var controller = RespringController()
     @State private var showing = false
 
@@ -14,14 +13,26 @@ struct WallpaperRefreshButton: View {
         }
         .disabled(model.busy || controller.active)
         .accessibilityIdentifier("wallpaper.refresh")
-        .alert("重启 CarPlay", isPresented: $showing) {
+        .modifier(CarPlayRestartPrompt(isPresented: $showing, controller: controller))
+    }
+}
+
+struct CarPlayRestartPrompt: ViewModifier {
+    @EnvironmentObject private var model: WorkshopModel
+    @Environment(\.scenePhase) private var phase
+    @Binding var isPresented: Bool
+    @ObservedObject var controller: RespringController
+    var message = "应用新壁纸后，请重启 CarPlay 使其生效。重启时可能短暂黑屏。"
+
+    func body(content: Content) -> some View {
+        content.alert("重启 CarPlay", isPresented: $isPresented) {
             Button("取消", role: .cancel) {}
             Button("重启") {
                 guard !model.busy else { return }
                 controller.start()
             }
         } message: {
-            Text("应用新壁纸后，请重启 CarPlay 使其生效。重启时可能短暂黑屏。")
+            Text(message)
         }
         .background {
             if controller.active, let webView = controller.webView {

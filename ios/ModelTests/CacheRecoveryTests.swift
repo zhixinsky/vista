@@ -23,6 +23,19 @@ final class CacheRecoveryTests: XCTestCase {
     func testHealthyCacheNeedsNoWrites() {
         XCTAssertEqual(plan(allPaths, present: allPaths)["paths"] as? [String], [])
     }
+    func testHomeSummaryCountsFilesAndDistinctColorsSeparately() {
+        let files = [
+            WallpaperTarget(raw: ["name": "CARWallpaperBlue-Dark-16.cpbitmap", "width": 1920, "height": 810]),
+            WallpaperTarget(raw: ["name": "CARWallpaperBlue-Light-16.cpbitmap", "width": 1920, "height": 810]),
+            WallpaperTarget(raw: ["name": "CARWallpaperGreen-Dark-16.cpbitmap", "width": 1920, "height": 810]),
+            WallpaperTarget(raw: ["name": "CARWallpaperRed-Light-16.cpbitmap", "width": 0, "height": 0]),
+            WallpaperTarget(raw: ["name": "CARWallpaperPurple-Light-16.cpbitmap", "width": 1920, "height": 810,
+                                  "missing": true])
+        ]
+        let summary = CarPlayCacheSummary(files: files)
+        XCTAssertEqual(summary.wallpaperCount, 3)
+        XCTAssertEqual(summary.colorCount, 2)
+    }
     func testOnlyMissingLightIsRestoredWithoutTouchingDark() {
         let light = path("Blue-Light")
         XCTAssertEqual(plan(allPaths, present: allPaths.filter { $0 != light })["paths"] as? [String], [light])

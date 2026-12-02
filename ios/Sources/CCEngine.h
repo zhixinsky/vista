@@ -20,6 +20,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSDictionary *)recoverySource:(nullable NSData *)backup loose:(nullable NSData *)loose NS_SWIFT_NAME(recoverySource(backup:loose:));
 + (NSArray *)wallpaperDiagnosticHistory;
 + (NSDictionary *)selfCheck;
++ (nullable NSArray<NSDictionary *> *)availableWallpaperFiles;
 + (NSDictionary *)maintainWallpaperCache:(NSDictionary<NSString *, NSData *> *)defaults;
 + (BOOL)hasWallpaperRecoveryCopies NS_SWIFT_NAME(hasWallpaperRecoveryCopies());
 + (NSDictionary *)maintainWallpaperCacheInBackground:(BOOL)background

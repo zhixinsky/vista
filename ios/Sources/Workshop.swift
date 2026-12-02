@@ -20,6 +20,7 @@ struct CarVistaApp: App {
                     if phase == .active {
                         WallpaperBackgroundRecovery.shared.scheduleIfEligible()
                         model.maintainCacheSilently()
+                        model.refreshHomeCarPlayStatus()
                         let firstActivation = !startedServices
                         startedServices = true
                         Task {
@@ -58,6 +59,17 @@ struct WallpaperTarget: Identifiable {
     }
 }
 
+struct CarPlayCacheSummary {
+    let wallpaperCount: Int
+    let colorCount: Int
+
+    init(files: [WallpaperTarget]) {
+        let colors = files.filter(\.editable).compactMap(\.cacheColor)
+        wallpaperCount = colors.count
+        colorCount = Set(colors).count
+    }
+}
+
 @MainActor
 final class WorkshopModel: ObservableObject {
     private static let lastSelfCheckKey = "CarVistaLastSelfCheckDate"
@@ -66,12 +78,16 @@ final class WorkshopModel: ObservableObject {
     @Published private(set) var selfCheckDate: Date?
     @Published private(set) var lastSelfCheckDate: Date?
     @Published var selfChecking = false
+    @Published private(set) var homeCacheSummary: CarPlayCacheSummary?
+    @Published private(set) var homeCacheCheckFinished = false
+    private var homeCacheCheckQueued = false
 
     func runSelfCheck() {
         guard !busy, !selfChecking else { return }
         guard supportsCarPlaySystem else {
             selfCheckResult = ["ok": false, "message": accessPreparationMessage]
             recordSelfCheckCompletion()
+            refreshHomeCarPlayStatus()
             return
         }
         selfChecking = true
@@ -87,6 +103,7 @@ final class WorkshopModel: ObservableObject {
                 self.root = result["root"] as? String ?? ""
                 self.issues = result["issues"] as? [String] ?? []
                 self.message = result["message"] as? String ?? "自检未返回说明，请导出诊断报告。"
+                self.refreshHomeCarPlayStatus()
                 if result["ok"] as? Bool == true {
                     self.lastCacheMaintenance = nil
                     self.maintainCacheSilently()
@@ -181,6 +198,28 @@ final class WorkshopModel: ObservableObject {
     private var cacheMaintenanceQueued = false
     private var lastCacheMaintenance: Date?
 
+    func refreshHomeCarPlayStatus() {
+        guard lastSelfCheckDate != nil, !homeCacheCheckQueued else { return }
+        guard hasAccessBackend else {
+            homeCacheSummary = nil
+            homeCacheCheckFinished = true
+            return
+        }
+        homeCacheCheckQueued = true
+        queue.async {
+            let summary = autoreleasepool {
+                (CCEngine.availableWallpaperFiles() as? [[String: Any]]).map { files in
+                    CarPlayCacheSummary(files: files.map { WallpaperTarget(raw: $0) })
+                }
+            }
+            DispatchQueue.main.async {
+                self.homeCacheSummary = self.hasAccessBackend ? summary : nil
+                self.homeCacheCheckFinished = true
+                self.homeCacheCheckQueued = false
+            }
+        }
+    }
+
     func maintainCacheSilently() {
         // Share the mutation queue with scan/apply/restore. No modal, spinner,
         // published busy state for routine maintenance.
@@ -195,10 +234,12 @@ final class WorkshopModel: ObservableObject {
                 CCEngine.maintainWallpaperCache(inBackground: false, cancelled: { false }) as? [String: Any] ?? [:]
             }
             log.record(.init(.foreground, .checked, runID: runID, check: RecoveryCheck(result)))
+            let repaired = (result["repaired"] as? Int ?? 0) > 0
             DispatchQueue.main.async {
                 self.cacheMaintenanceQueued = false
                 self.lastCacheMaintenance = Date()
                 WallpaperBackgroundRecovery.shared.scheduleIfEligible()
+                if repaired { self.refreshHomeCarPlayStatus() }
             }
         }
     }

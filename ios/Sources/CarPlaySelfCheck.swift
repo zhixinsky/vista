@@ -4,18 +4,25 @@ import SwiftUI
 struct CarPlayStatusCard: View {
     @EnvironmentObject private var model: WorkshopModel
     @State private var showCheck = false
-    private var ready: Bool { model.carPlayReady }
+    private var ready: Bool { !model.selfChecking && (model.homeCacheSummary?.wallpaperCount ?? 0) > 0 }
     private var status: String {
         if model.selfChecking { return "正在检测" }
-        if model.selfCheckDate == nil { return model.lastSelfCheckDate == nil ? "等待自检" : "待复查" }
-        return ready ? "已准备好" : "需要处理"
+        if ready { return "已准备好" }
+        if model.lastSelfCheckDate == nil { return "等待自检" }
+        return model.homeCacheCheckFinished ? "需要处理" : "正在检索"
     }
     private var detail: String {
         if model.selfChecking { return "正在检查车机壁纸环境…" }
-        if ready { return "已找到 \(model.cacheColorCount) 种颜色的缓存壁纸，可以选择并应用。" }
-        if model.selfCheckDate != nil { return "点击自检，查看需要完成的准备。" }
-        if model.lastSelfCheckDate != nil { return "已有自检记录。点击自检，确认当前权限和壁纸缓存。" }
-        return "请检查车机壁纸环境。"
+        guard model.lastSelfCheckDate != nil else { return "请检查车机壁纸环境。" }
+        guard model.hasAccessBackend else { return model.accessPreparationMessage }
+        let setup = "请在车机的「设置 → 壁纸」中切换内置壁纸，生成至少 \(model.requiredCacheColors) 种颜色的缓存。"
+        if let summary = model.homeCacheSummary, ready {
+            let available = "已检索到 \(summary.wallpaperCount) 张壁纸（\(summary.colorCount) 种颜色），可以应用。"
+            return summary.colorCount < model.requiredCacheColors ? available + setup : available
+        }
+        guard model.homeCacheCheckFinished else { return "正在检索 CarPlay 壁纸…" }
+        if model.homeCacheSummary != nil { return "暂未检索到可用壁纸。" + setup }
+        return "暂时无法读取壁纸缓存。请在车机上设置壁纸后返回，或打开自检查看原因。"
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -24,6 +31,7 @@ struct CarPlayStatusCard: View {
                 Spacer()
                 Label(status, systemImage: ready ? "checkmark.circle.fill" : "circle.dotted")
                     .font(.caption.weight(.semibold)).foregroundStyle(ready ? .green : CanvasTheme.accent)
+                    .accessibilityIdentifier("carplay.homeStatus")
             }
             Text(detail)
                 .font(.subheadline).foregroundStyle(.secondary)
@@ -34,14 +42,11 @@ struct CarPlayStatusCard: View {
                 WallpaperRefreshButton()
                     .buttonStyle(.bordered)
             }.font(.subheadline)
-            if let date = model.lastSelfCheckDate {
-                Text("上次检查 \(date.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("carplay.lastCheck")
-            }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
-            .fullScreenCover(isPresented: $showCheck) { CarPlaySelfCheckView() }
+            .fullScreenCover(isPresented: $showCheck, onDismiss: model.refreshHomeCarPlayStatus) {
+                CarPlaySelfCheckView()
+            }
     }
 }
 

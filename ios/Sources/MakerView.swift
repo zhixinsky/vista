@@ -273,7 +273,13 @@ struct ComposeWallpaperView: View {
             }.padding(20).frame(maxWidth: 680).frame(maxWidth: .infinity)
         }.background(Color(uiColor: .systemGroupedBackground)).tint(CanvasTheme.accent)
             .navigationTitle("壁纸").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
-            .onAppear { initialize() }
+            .onAppear {
+                initialize()
+                if canLoadHome { model.refreshHomeCarPlayStatus() }
+            }
+            .onChange(of: isVisible) { _, visible in
+                if visible, scenePhase == .active { model.refreshHomeCarPlayStatus() }
+            }
             .task(id: canLoadHome ? sharedRevision : nil) {
                 guard canLoadHome else { return }
                 await loadShared()
