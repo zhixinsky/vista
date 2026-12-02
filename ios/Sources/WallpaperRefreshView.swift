@@ -73,6 +73,7 @@ final class RespringController: ObservableObject {
         view.scrollView.isScrollEnabled = false
         webView = view
         active = true
+        PendingCarPlayRecoveryRestart.restartRequested()
         view.loadHTMLString(RespringDocument.document, baseURL: nil)
         timer = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }

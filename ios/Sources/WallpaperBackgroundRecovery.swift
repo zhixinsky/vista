@@ -61,12 +61,25 @@ enum PendingCarPlayRecoveryRestart {
     private static let key = "CarVistaPendingCarPlayRecoveryRestart"
     private static let notifiedKey = "CarVistaWallpaperRecoveryNotified"
     private static let notificationID = "carvista.wallpaper-recovery"
+    private static let lastRestartKey = "CarVistaLastRequestedCarPlayRestart"
+    private static let restartCooldown: TimeInterval = 90
+
+    static func restartRequested() {
+        UserDefaults.standard.set(Date(), forKey: lastRestartKey)
+        clear()
+    }
 
     @discardableResult
     static func record(check: RecoveryCheck, runID: UUID, connectedAtStart: CarPlayConnectionEvidence.Session?,
                        source: RecoverySource) -> Request? {
         let count = check.restoredCustomWallpaperCount
         guard count > 0 else { return nil }
+        if let requested = UserDefaults.standard.object(forKey: lastRestartKey) as? Date,
+           (0..<restartCooldown).contains(Date().timeIntervalSince(requested)) {
+            WallpaperRecoveryLog.shared.record(.init(source, .signal, runID: runID,
+                code: "restart_prompt_cooldown", count: count))
+            return nil
+        }
         guard let session = CarPlayConnectionEvidence.currentSession(),
               connectedAtStart == nil || connectedAtStart == session else {
             WallpaperRecoveryLog.shared.record(.init(source, .signal, runID: runID,
