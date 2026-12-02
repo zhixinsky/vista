@@ -24,6 +24,7 @@ static void CCProgress(int64_t done, int64_t total, BOOL finished) {
 static NSDictionary *CCFail(NSString *text) { return @{@"ok": @NO, @"message": text ?: @"操作失败"}; }
 static NSString *const CCSuppressWallpaperFillKey = @"CarVistaSuppressWallpaperFillUntil";
 static NSString *const CCResumedWallpaperCopiesKey = @"CarVistaResumedWallpaperCopies";
+static NSString *const CCCustomWallpaperChoicesKey = @"CarVistaCustomWallpaperChoices";
 static NSString *const CCWallpaperCacheVersionKey = @"CarVistaWallpaperCacheVersion";
 static BOOL CCWallpaperFillSuppressed(void) {
     return [NSUserDefaults.standardUserDefaults doubleForKey:CCSuppressWallpaperFillKey] > [NSDate date].timeIntervalSince1970;
@@ -674,6 +675,74 @@ static NSString *CCOriginalDisplayName(NSString *filename) {
 static NSString *CCOriginalPath(NSString *filename) {
     return [CCOriginalsDirectory() stringByAppendingPathComponent:filename];
 }
+static void CCSetCustomWallpaperChoice(NSString *path, NSData *data) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary *choices = [[defaults dictionaryForKey:CCCustomWallpaperChoicesKey] mutableCopy] ?: NSMutableDictionary.new;
+    NSString *canonical = CCCanonical(path);
+    if (data) choices[canonical] = CCDigest(data);
+    else if (!choices[canonical]) return;
+    else [choices removeObjectForKey:canonical];
+    [defaults setObject:choices forKey:CCCustomWallpaperChoicesKey];
+}
+
+static BOOL CCCanReplaceRegeneratedWallpaper(NSData *current, NSData *original, NSData *custom) {
+    return current.length && custom.length && [current isEqualToData:original] &&
+        ![current isEqualToData:custom];
+}
+
+static void CCRecoverRegeneratedWallpapers(NSString *root, NSArray<NSString *> *present, NSMutableDictionary *result,
+                                           BOOL (^cancelled)(void)) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSDictionary *choices = [defaults dictionaryForKey:CCCustomWallpaperChoicesKey];
+    if (!choices.count || !present.count) return;
+    NSDictionary *records = CCRepairRecords();
+    BOOL paused = CCWallpaperFillSuppressed();
+    NSDictionary *resumed = paused ? [defaults dictionaryForKey:CCResumedWallpaperCopiesKey] : nil;
+    NSString *directory = CCWallpaperDirectory(root);
+    NSUInteger restored = 0, failed = 0;
+    for (NSString *name in present) {
+        if (cancelled()) break;
+        @autoreleasepool {
+            NSString *path = [directory stringByAppendingPathComponent:name];
+            NSString *digest = choices[path];
+            if (![digest isKindOfClass:NSString.class] || !digest.length || (paused && ![resumed[path] isEqual:digest])) continue;
+            NSDictionary *record = records[path];
+            if (![record isKindOfClass:NSDictionary.class] || ![record[@"root"] isEqual:root] ||
+                ![record[@"digest"] isEqual:digest]) continue;
+            struct stat st;
+            if (!wq_stat(path, &st) || !S_ISREG(st.st_mode) || (st.st_flags & (UF_IMMUTABLE | UF_APPEND))) continue;
+            if (!CCAllowed(path)) continue;
+
+            NSString *originalPath = CCOriginalPath(name);
+            NSData *metadata = [NSData dataWithContentsOfFile:[originalPath stringByAppendingPathExtension:@"json"]];
+            id originalRecord = metadata ? [NSJSONSerialization JSONObjectWithData:metadata options:0 error:nil] : nil;
+            if (![originalRecord isKindOfClass:NSDictionary.class] ||
+                ![originalRecord[@"target"] isKindOfClass:NSString.class] ||
+                ![CCCanonical(originalRecord[@"target"]) isEqual:path]) continue;
+            NSData *original = [NSData dataWithContentsOfFile:originalPath];
+            NSDictionary *version = wq_file_version(path);
+            if (!original.length || !version) continue;
+            NSData *current = wq_read(path, 0, NULL);
+            if (![current isEqualToData:original] || ![version isEqual:wq_file_version(path)]) continue;
+            NSData *custom = CCRepairData(record);
+            if (!CCCanReplaceRegeneratedWallpaper(current, original, custom)) continue;
+
+            if (cancelled()) break;
+            NSString *error = nil;
+            if (wq_write_if_unchanged_get_version(path, custom, version, NULL, &error)) {
+                wq_set_user_immutable(path);
+                restored++;
+            } else {
+                failed++;
+                wq_log(@"CarVista automatic repair: original wallpaper changed or replacement failed: %@",
+                       error ?: @"unknown error");
+            }
+        }
+    }
+    if (restored) result[@"regeneratedRestored"] = @(restored);
+    if (failed) result[@"regeneratedFailed"] = @(failed);
+}
+
 static BOOL CCWriteExclusive(NSString *dest, NSData *data, NSString **errorText) {
     int fd = open(dest.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (fd < 0) {
@@ -854,6 +923,7 @@ static NSString *CCSnapshotRoot(void) {
         BOOL ok = version ? wq_write_if_unchanged_get_version(target, data, version, NULL, &error) : wq_create_file(target, data, &error);
         if (!ok || ![wq_read(target, 0, NULL) isEqualToData:data]) return CCFail([NSString stringWithFormat:@"已恢复 %lu/12 个文件。%@", (unsigned long)completed, error ?: @"文件校验失败，可恢复应用前备份。"]);
         wq_set_user_immutable(target);
+        CCSetCustomWallpaperChoice(target, nil);
         CCKeepData(root, target, data);
         completed++;
     }
@@ -880,6 +950,7 @@ static NSString *CCSnapshotRoot(void) {
             NSString *root = CCRootForPath(canonical);
             BOOL repairSaved = CCKeepData(root, canonical, data);
             CCRecordVerifiedReplacement(root, canonical, data, repairSaved);
+            CCSetCustomWallpaperChoice(canonical, repairSaved ? data : nil);
             if (!wq_set_user_immutable(canonical)) {
                 return @{@"ok":@YES, @"message":@"已按对应文件名新建缓存，但没能锁定文件。"};
             }
@@ -903,6 +974,7 @@ static NSString *CCSnapshotRoot(void) {
     NSString *root = CCRootForPath(path);
     BOOL repairSaved = CCKeepData(root, path, data);
     CCRecordVerifiedReplacement(root, path, data, repairSaved);
+    CCSetCustomWallpaperChoice(path, repairSaved ? data : nil);
     if (!wq_set_user_immutable(path)) {
         return @{@"ok":@YES, @"message":@"已备份并写入，但没能锁定文件。下次连接车机时，系统可能会把它恢复成默认壁纸。"};
     }
@@ -978,6 +1050,9 @@ static BOOL CCCleanupLooseWallpaper(NSString *root, NSDictionary *source, NSStri
 }
 + (NSArray<NSString *> *)resumedWallpaperNames:(NSDictionary *)replacements records:(NSDictionary *)records root:(NSString *)root {
     return CCResumedWallpaperNames(replacements, records, CCCanonical(root));
+}
++ (BOOL)canReplaceRegeneratedWallpaper:(NSData *)current original:(NSData *)original custom:(NSData *)custom {
+    return CCCanReplaceRegeneratedWallpaper(current, original, custom);
 }
 + (NSDictionary *)recoverySource:(NSData *)backup loose:(NSData *)loose {
     // Inputs have already passed CPBitmap decoding and stable-read checks.
@@ -1183,6 +1258,7 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
             }
         }
         result[@"present"] = @(present.count);
+        CCRecoverRegeneratedWallpapers(root, present, result, cancelled);
         if (cancelled()) { result[@"status"] = @"expired"; return result; }
 
         NSArray<NSString *> *names = CCRememberedSlotNames(root);
@@ -1422,6 +1498,7 @@ static void CCAdoptExistingOriginals(void) {
             NSData *data = contents[item[@"target"]];
             NSString *target = item[@"target"], *error = nil;
             if (!wq_write_if_unchanged_get_version(target, data, wq_file_version(target), NULL, &error)) return CCFail(error);
+            CCSetCustomWallpaperChoice(target, nil);
             CCKeepData(CCRootForPath(target), target, data);
             wq_set_user_immutable(target);
         }
@@ -1446,6 +1523,7 @@ static void CCAdoptExistingOriginals(void) {
     NSDictionary *snapshot = [self saveSnapshot:@[@{@"path":original, @"version":expected}]];
     if (![snapshot[@"ok"] boolValue]) return snapshot;
     if (!wq_write_if_unchanged_get_version(original, data, expected, NULL, &error)) return CCFail(error);
+    CCSetCustomWallpaperChoice(original, nil);
     CCKeepData(CCRootForPath(original), original, data);
     if (!wq_set_user_immutable(original)) {
         return @{@"ok":@YES, @"message":@"恢复完成，但没能锁定文件。下次连接车机时，系统可能会把它恢复成默认壁纸。"};
@@ -1482,6 +1560,7 @@ static void CCAdoptExistingOriginals(void) {
     }
     if (removed == 0 && failed > 0) return CCFail(@"壁纸缓存未能清空，请稍后重试。");
     [NSUserDefaults.standardUserDefaults removeObjectForKey:CCResumedWallpaperCopiesKey];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:CCCustomWallpaperChoicesKey];
     [NSUserDefaults.standardUserDefaults setDouble:[NSDate date].timeIntervalSince1970 + 24 * 60 * 60 forKey:CCSuppressWallpaperFillKey];
     return @{@"ok":@YES, @"removed":@(removed),
         @"message":[NSString stringWithFormat:@"已清空 %lu 个壁纸缓存文件。请在车机的壁纸设置中重新选择内置壁纸。", (unsigned long)removed]};

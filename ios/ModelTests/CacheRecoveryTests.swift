@@ -74,6 +74,16 @@ final class CacheRecoveryTests: XCTestCase {
         let resumed = CCEngine.resumedWallpaperNames(replacements: replacements, records: records, root: root)
         XCTAssertEqual(resumed, ["CARWallpaperBlue-Light-16.cpbitmap"])
     }
+    func testRegeneratedRecoveryRequiresExactOriginalAndDifferentCustomCopy() {
+        let original = Data([1, 2, 3])
+        let custom = Data([4, 5, 6])
+        let unknown = Data([1, 2, 4])
+        XCTAssertTrue(CCEngine.canReplaceRegeneratedWallpaper(current: original, original: original, custom: custom))
+        XCTAssertFalse(CCEngine.canReplaceRegeneratedWallpaper(current: unknown, original: original, custom: custom))
+        XCTAssertFalse(CCEngine.canReplaceRegeneratedWallpaper(current: custom, original: original, custom: custom))
+        XCTAssertFalse(CCEngine.canReplaceRegeneratedWallpaper(current: original, original: original, custom: original))
+        XCTAssertFalse(CCEngine.canReplaceRegeneratedWallpaper(current: original, original: original, custom: Data()))
+    }
     func testMatchingLooseFileCanBeUsedForCopyAndCleanup() {
         let bytes = Data([1, 2, 3])
         let choice = CCEngine.recoverySource(backup: bytes, loose: bytes)

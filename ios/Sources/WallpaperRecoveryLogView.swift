@@ -18,7 +18,7 @@ struct WallpaperRecoveryLogSection: View {
             } else {
                 let lastCheck = events.last { $0.kind == .checked }
                 let lastRun = events.last { $0.source == .background && $0.kind == .started }
-                let lastRepair = events.last { ($0.check?.repaired ?? 0) > 0 }
+                let lastRepair = events.last { $0.check?.hasRestoredWallpapers == true }
                 summaryRow("最近检查", event: lastCheck, empty: "暂无检查记录", showResult: true)
                 let hasBackgroundRequest = events.contains { $0.source == .background && $0.kind == .requested }
                 let backgroundStatus = hasBackgroundRequest ? "已提交，暂无运行记录" : "暂无运行记录"

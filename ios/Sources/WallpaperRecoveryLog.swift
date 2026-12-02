@@ -32,6 +32,8 @@ struct RecoveryCheck: Codable, Sendable {
     let unlockedAfterRepair: Int?
     let pausedSlots: Int?
     let pauseUntil: Date?
+    let regeneratedRestored: Int?
+    let regeneratedFailed: Int?
 
     init(_ result: [String: Any]) {
         status = result["status"] as? String ?? "unknown"
@@ -47,13 +49,31 @@ struct RecoveryCheck: Codable, Sendable {
         unlockedAfterRepair = result["unlockedAfterRepair"] as? Int
         pausedSlots = result["pausedSlots"] as? Int
         pauseUntil = (result["pauseUntilEpoch"] as? Double).map { Date(timeIntervalSince1970: $0) }
+        regeneratedRestored = result["regeneratedRestored"] as? Int
+        regeneratedFailed = result["regeneratedFailed"] as? Int
     }
 
     var isFailure: Bool {
-        !["complete", "slots_changed", "suppressed", "restored", "no_target"].contains(status)
+        (regeneratedFailed ?? 0) > 0 || !["complete", "slots_changed", "suppressed", "restored", "no_target"].contains(status)
+    }
+
+    var hasRestoredWallpapers: Bool {
+        (repaired ?? 0) > 0 || (regeneratedRestored ?? 0) > 0
     }
 
     var summary: String {
+        var details: [String] = []
+        if let regeneratedRestored, regeneratedRestored > 0 {
+            details.append("已将 \(regeneratedRestored) 张匹配原始备份的壁纸恢复为自定义壁纸")
+        }
+        if let regeneratedFailed, regeneratedFailed > 0 {
+            details.append("\(regeneratedFailed) 张原始壁纸未能恢复为自定义壁纸")
+        }
+        if details.isEmpty || status != "complete" { details.insert(cacheSummary, at: 0) }
+        return details.joined(separator: "。")
+    }
+
+    private var cacheSummary: String {
         switch status {
         case "complete": return "缓存完整"
         case "slots_changed": return "槽位已有文件，已保留"
@@ -260,7 +280,7 @@ struct WallpaperRecoveryExport: Encodable, Sendable {
         summary = Summary(
             lastCheck: events.last { $0.kind == .checked },
             lastBackgroundRun: events.last { $0.source == .background && $0.kind == .started }?.date,
-            lastRepair: events.last { ($0.check?.repaired ?? 0) > 0 }
+            lastRepair: events.last { $0.check?.hasRestoredWallpapers == true }
         )
     }
 
