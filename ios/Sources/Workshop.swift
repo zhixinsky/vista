@@ -100,11 +100,10 @@ final class WorkshopModel: ObservableObject {
     @Published var message = "首次使用：先连接车机，在 CarPlay 设置里切换内置图片壁纸，然后返回这里扫描。"
     @Published var issues: [String] = []
     @Published var root = ""
-    @Published var reportURL: URL?
-    @Published var reportNote = ""
-    @Published var reportFailed = false
-    @Published var diagnosing = false
-    @Published var networkCopy = ""
+    enum DiagnosticReportState {
+        case idle, generating, ready(URL), failed
+    }
+    @Published private(set) var diagnosticReport: DiagnosticReportState = .idle
     @Published var generationProgress = 0.0
     @Published var photoDownloadUnlocked = false
     @Published var lastDetectedWallpaperSize: CGSize?
@@ -259,7 +258,6 @@ final class WorkshopModel: ObservableObject {
             let editable = self.targets.filter(\.editable).count
             self.lastScanSummary = self.targets.isEmpty
                 ? self.message : "记录 \(self.targets.count) 个壁纸位置，可替换 \(editable) 个，缺失 \(self.targets.filter(\.missing).count) 个"
-            self.makeReport()
             let ok = result["ok"] as? Bool == true
             if ok { WallpaperBackgroundRecovery.shared.scheduleIfEligible() }
             self.report("scan_result", ok: ok, [
@@ -435,7 +433,6 @@ final class WorkshopModel: ObservableObject {
             self.lastApplySummary = self.message
             // Snapshots are invalid after a mutation attempt; require a rescan.
             self.targets = []
-            self.makeReport()
             let ok = result["ok"] as? Bool == true
             self.recordWallpaperOperation("apply", ok: ok, count: ok ? 1 : 0)
             if ok { WallpaperBackgroundRecovery.shared.scheduleIfEligible() }
@@ -456,7 +453,6 @@ final class WorkshopModel: ObservableObject {
             self.message = result["message"] as? String ?? "清空壁纸缓存失败"
             self.targets = []
             self.recordWallpaperOperation("clear", ok: result["ok"] as? Bool == true, count: result["removed"] as? Int)
-            self.makeReport()
         }
     }
 
@@ -467,76 +463,71 @@ final class WorkshopModel: ObservableObject {
             self.message = result["message"] as? String ?? "恢复失败"
             self.targets = []
             self.recordWallpaperOperation("restore", ok: result["ok"] as? Bool == true)
-            self.makeReport()
             self.report("restore_result", ok: result["ok"] as? Bool == true, [
                 "message": self.message, "stage": "restore", "app_group": !self.group.isEmpty
             ])
         }
     }
 
-    func makeReport(upload: Bool = false) {
-        guard upload else {
-            writeReport(upload: false, network: nil)
-            return
-        }
+    func generateDiagnosticReport() {
         guard !busy else { return }
         busy = true
-        diagnosing = true
-        reportFailed = false
-        reportNote = ""
+        diagnosticReport = .generating
         Task {
+            defer { busy = false }
             let network = await NetworkCheck.collect()
-            self.diagnosing = false
-            self.busy = false
-            self.writeReport(upload: true, network: network)
+            let recovery: Result<[WallpaperRecoveryEvent], Error>
+            do {
+                recovery = .success(try await WallpaperRecoveryLog.shared.snapshot())
+            } catch {
+                recovery = .failure(error)
+            }
+            do {
+                let url = try await writeDiagnosticReport(network: network, recovery: recovery)
+                diagnosticReport = .ready(url)
+            } catch {
+                diagnosticReport = .failed
+            }
         }
     }
 
-    private func writeReport(upload: Bool, network: [String: Any]?) {
-        do {
-            let clock = ISO8601DateFormatter()
-            clock.formatOptions = [.withInternetDateTime]
-            clock.timeZone = TimeZone(identifier: "Asia/Shanghai")
-            var object: [String: Any] = ["date": clock.string(from: Date()),
-                "system": UIDevice.current.systemVersion, "model": UIDevice.current.model,
-                "appGroup": group, "root": root, "message": message, "issues": issues,
-                "targets": targets.map(\.raw), "log": CCEngine.logs(),
-                "wallpaperFileHistory": CCEngine.wallpaperDiagnosticHistory(),
-                "selfCheck": selfCheckResult ?? [:],
-                "appVersion": appVersion, "appGroupStatus": appGroupStatus,
-                "lastScan": lastScanSummary ?? "本次启动尚未查找",
-                "lastApply": lastApplySummary ?? "本次启动尚未应用"]
-            if let network {
-                object["network"] = network
-                if let encoded = try? JSONSerialization.data(withJSONObject: network, options: [.prettyPrinted, .sortedKeys]),
-                   let text = String(data: encoded, encoding: .utf8) {
-                    networkCopy = text
-                }
-            }
-            var data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
-            if data.count > 900_000 {
-                object["log"] = "日志过长，已截断后上传"
-                data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
-            }
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("CarVista-\(UUID().uuidString).json")
-            try data.write(to: url, options: .atomic)
-            reportURL = url
-            if upload {
-                let brief = network.map(NetworkCheck.brief) ?? ""
-                let note = brief.isEmpty ? "诊断报告已生成" : "诊断报告已生成。\(brief)"
-                reportFailed = false
-                reportNote = note
-                Task {
-                    let ok = await ServiceClient.shared.submitReport(data)
-                    self.reportFailed = !ok
-                    self.reportNote = ok ? note : "诊断报告已生成，上传后台失败。\(brief)"
-                }
-            }
-        } catch {
-            message = "导出报告失败：\(error.localizedDescription)"
-            if upload {
-                reportFailed = true
-                reportNote = message
+    private func writeDiagnosticReport(network: [String: Any],
+                                       recovery: Result<[WallpaperRecoveryEvent], Error>) async throws -> URL {
+        let version = appVersion
+        let iOSVersion = UIDevice.current.systemVersion
+        let snapshot: [String: Any] = [
+            "date": ISO8601DateFormatter().string(from: Date()),
+            "system": iOSVersion, "model": UIDevice.current.model,
+            "appGroup": group, "root": root, "message": message, "issues": issues,
+            "targets": targets.map(\.raw), "selfCheck": selfCheckResult ?? [:],
+            "appVersion": version, "appGroupStatus": appGroupStatus,
+            "lastScan": lastScanSummary ?? "本次启动尚未查找",
+            "lastApply": lastApplySummary ?? "本次启动尚未应用",
+            "lastUnlock": lastUnlockSummary ?? "本次启动尚未解锁",
+            "network": network
+        ]
+        return try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                continuation.resume(with: Result {
+                    var report = snapshot
+                    report["log"] = CCEngine.logs()
+                    report["wallpaperFileHistory"] = CCEngine.wallpaperDiagnosticHistory()
+                    switch recovery {
+                    case .success(let events):
+                        let encoder = JSONEncoder()
+                        encoder.dateEncodingStrategy = .iso8601
+                        let history = WallpaperRecoveryExport(events: events, appVersion: version, iOSVersion: iOSVersion)
+                        report["wallpaperRecovery"] = try JSONSerialization.jsonObject(with: encoder.encode(history))
+                    case .failure(let error):
+                        let failure = error as NSError
+                        report["wallpaperRecovery"] = ["status": "unavailable", "errorDomain": failure.domain,
+                                                       "errorCode": failure.code]
+                    }
+                    let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent("CarVista-Diagnostic-Report.json")
+                    try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                    return url
+                })
             }
         }
     }
@@ -644,7 +635,6 @@ final class WorkshopModel: ObservableObject {
             self.message = result["message"] as? String ?? "应用失败"
             self.lastApplySummary = self.message
             self.targets = []
-            self.makeReport()
             let completed = result["completed"] as? Int ?? 0
             self.recordWallpaperOperation("apply", ok: completed == targets.count, count: completed)
             if completed > 0 { WallpaperBackgroundRecovery.shared.scheduleIfEligible() }
@@ -908,23 +898,33 @@ struct HelpView: View {
                 Text("遇到应用失败时，可直接截取这一区域。解锁只去掉车机壁纸文件上的锁定，不改图片。查找、应用和解锁结果会保留到本次启动结束。")
             }
             WallpaperRecoveryLogSection(appVersion: model.appVersion)
-            Section("报告") {
-                Button("生成并上传诊断报告") { model.makeReport(upload: true) }.disabled(model.busy)
-                if !model.reportNote.isEmpty {
-                    Text(model.reportNote)
-                        .font(.subheadline)
-                        .foregroundStyle(model.reportFailed ? Color.red : Color.secondary)
-                        .textSelection(.enabled)
-                }
-                if !model.networkCopy.isEmpty {
-                    Button("复制网络诊断") {
-                        UIPasteboard.general.string = model.networkCopy
-                        if !model.reportNote.hasPrefix("网络诊断已复制") {
-                            model.reportNote = "网络诊断已复制。\(model.reportNote)"
+            Section("诊断报告") {
+                Button {
+                    model.generateDiagnosticReport()
+                } label: {
+                    if case .generating = model.diagnosticReport {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("正在生成诊断报告…")
                         }
+                    } else {
+                        Label("生成诊断报告", systemImage: "doc.text")
                     }
                 }
-                if let reportURL = model.reportURL { ShareLink("导出报告", item: reportURL) }
+                .disabled(model.busy)
+
+                if case .ready(let url) = model.diagnosticReport {
+                    ShareLink(item: url) { Label("导出报告", systemImage: "square.and.arrow.up") }
+                } else {
+                    Button {} label: { Label("导出报告", systemImage: "square.and.arrow.up") }
+                        .disabled(true)
+                }
+
+                if case .failed = model.diagnosticReport {
+                    Text("报告生成失败，请重试。")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
             }
             Section("开源") {
                 Link("WQFiles / kolbicz", destination: URL(string: "https://github.com/kolbicz/WQFiles")!)
@@ -935,24 +935,6 @@ struct HelpView: View {
         }
         .navigationTitle("安装检查与诊断")
         .navigationBarTitleDisplayMode(.inline)
-        .overlay {
-            ZStack {
-                Color.black.opacity(0.28).ignoresSafeArea()
-                VStack(spacing: 14) {
-                    ProgressView().controlSize(.large)
-                    Text("正在诊断中")
-                        .font(.headline)
-                }
-                .padding(.horizontal, 28)
-                .padding(.vertical, 22)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            }
-            .opacity(model.diagnosing ? 1 : 0)
-            .scaleEffect(model.diagnosing ? 1 : 0.96)
-            .allowsHitTesting(model.diagnosing)
-            .accessibilityHidden(!model.diagnosing)
-        }
-        .animation(.easeInOut(duration: 0.25), value: model.diagnosing)
         .confirmationDialog("解除车机壁纸锁定？解除后，其他软件或系统可能再次替换这些壁纸。", isPresented: $unlockConfirm, titleVisibility: .visible) {
             Button("解锁壁纸", role: .destructive) { model.unlockWallpapers() }
             Button("取消", role: .cancel) {}
@@ -1061,41 +1043,6 @@ private enum NetworkCheck {
 
     private static func pair(business: LinkProbe, systemDefault: LinkProbe) -> ProbePair {
         ProbePair(business: business, systemDefault: systemDefault)
-    }
-
-    static func brief(_ network: [String: Any]) -> String {
-        let image = network["image"] as? [String: Any] ?? [:]
-        let businessOK = (image["business"] as? [String: Any])?["ok"] as? Bool
-        let systemOK = (image["systemDefault"] as? [String: Any])?["ok"] as? Bool
-        let picture: String
-        if image["ok"] as? Bool == true {
-            picture = systemOK == false ? "图库图片业务会话可打开，系统默认会话失败" : "图库图片可打开"
-        } else if businessOK == false && systemOK == true {
-            picture = "图库图片业务会话失败，系统默认会话可打开"
-        } else if businessOK == true && systemOK == false {
-            picture = "图库图片业务会话可打开，系统默认会话失败"
-        } else {
-            picture = "图库图片打不开"
-        }
-        var text = "\(word(network["baidu"], "百度"))，\(word(network["backend"], "网站"))，\(picture)。"
-        if (network["baidu"] as? [String: Any])?["comparison"] as? String == "业务会话与系统默认会话结果不同" {
-            text += "百度两次检查结果不同。"
-        }
-        if (network["backend"] as? [String: Any])?["comparison"] as? String == "业务会话与系统默认会话结果不同" {
-            text += "网站两次检查结果不同。"
-        }
-        return text
-    }
-
-    private static func word(_ value: Any?, _ name: String) -> String {
-        let item = value as? [String: Any] ?? [:]
-        let business = item["business"] as? [String: Any] ?? item
-        let status = business["status"] as? Int ?? 0
-        let code = errorCode(business["nserror"])
-        if (200..<400).contains(status) { return "\(name)可访问" }
-        if code == -1200 { return "\(name) TLS 失败（-1200）" }
-        if status > 0 { return "\(name)返回\(status)" }
-        return "\(name)无法连接"
     }
 
     private static func remoteAddress(_ metrics: [String: Any]) -> String? {

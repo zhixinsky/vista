@@ -50,6 +50,31 @@ final class NavigationTests: XCTestCase {
         app.buttons["guide.done"].tap()
         XCTAssertTrue(app.navigationBars["壁纸"].waitForExistence(timeout: 5))
     }
+    func testDiagnosticReportExportIsDisabledBeforeGeneration() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-CCGuideSeen", "YES", "-CarVistaOfflineCatalog"]
+        app.launch()
+        let settings = app.tabBars.buttons["设置"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        let diagnostics = app.buttons["安装检查与诊断"]
+        for _ in 0..<3 {
+            if diagnostics.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(diagnostics.waitForExistence(timeout: 5))
+        diagnostics.tap()
+        XCTAssertTrue(app.navigationBars["安装检查与诊断"].waitForExistence(timeout: 5))
+
+        let export = app.buttons["导出报告"]
+        for _ in 0..<4 {
+            if export.exists { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(app.buttons["生成诊断报告"].exists)
+        XCTAssertTrue(export.exists)
+        XCTAssertFalse(export.isEnabled)
+    }
     func testMakerPresetsAndAdjustment() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-CCGuideSeen", "YES", "-MakerUITestFixture", "-CarVistaOfflineCatalog"]

@@ -35,7 +35,6 @@ extension WorkshopModel {
                     self.message = result["message"] as? String ?? "恢复失败，请重试。"
                     self.targets = []
                     self.recordWallpaperOperation("restore_defaults", ok: result["ok"] as? Bool == true)
-                    self.makeReport()
                 }
             } catch {
                 recordWallpaperOperation("restore_defaults", ok: false)

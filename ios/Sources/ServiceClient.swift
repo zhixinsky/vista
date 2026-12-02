@@ -102,21 +102,6 @@ actor ServiceClient {
         _ = try? await URLSession.shared.data(for: request)
     }
 
-    func submitReport(_ data: Data) async -> Bool {
-        guard ServiceGate.enabled, data.count <= 1_000_000 else { return false }
-        guard let token = await ensureToken() else { return false }
-        var request = URLRequest(url: Self.endpoint("v1/reports"), timeoutInterval: 30)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = data
-        do {
-            let (_, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return false }
-            return true
-        } catch { return false }
-    }
-
     func submitShare(_ entry: SavedWallpaper, title: String, description: String, author: String = "") async -> Bool {
         guard ServiceGate.enabled else { return false }
         guard let preview = try? Data(contentsOf: entry.preview), !preview.isEmpty,
