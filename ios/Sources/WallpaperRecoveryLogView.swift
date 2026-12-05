@@ -24,14 +24,24 @@ struct WallpaperBackgroundRecoveryView: View {
 
     var body: some View {
         List {
+            Section("为什么需要补回") {
+                Text("iOS 有时会清理 CarPlay 的壁纸缓存，导致已经应用的自定义壁纸丢失。CarVista 会在检查到壁纸缺失时，尝试用已有备份自动补回。")
+                    .font(.subheadline)
+            }
+            Section("两种自动补回方式") {
+                recoveryMethod("打开 App 时补回",
+                               description: "每次打开或返回 CarVista 时，App 会自动检查壁纸。平时经常打开 CarVista，靠这项检查即可。")
+                recoveryMethod("长时间没打开 App 时补回",
+                               description: "iOS 安排后台任务时，CarVista 也会检查并尝试补回。执行时间由 iOS 决定。")
+            }
             Section {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("不要上滑关闭 CarVista", systemImage: "exclamationmark.triangle.fill")
+                    Label("想让后台补回生效，请不要上滑关闭 CarVista", systemImage: "exclamationmark.triangle.fill")
                         .font(.headline)
                         .foregroundStyle(.primary)
                         .symbolRenderingMode(.multicolor)
                         .accessibilityAddTraits(.isHeader)
-                    Text("回到主屏幕或锁屏即可。若在多任务界面上滑划掉 CarVista，iOS 可能不会再启动后台任务，壁纸也可能无法自动补回。已经划掉的话，请重新打开一次 CarVista。")
+                    Text("用完直接回到主屏幕或锁屏即可。在多任务界面上滑划掉 CarVista 后，iOS 可能不会再启动后台任务，壁纸缺失时也可能无法自动补回。如果已经划掉，重新打开一次 CarVista 即可恢复前台检查，并重新安排后台任务。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -52,8 +62,6 @@ struct WallpaperBackgroundRecoveryView: View {
             } footer: {
                 if refreshStatus == .denied {
                     Text("请在 iPhone 的「设置 → 通用 → 后台 App 刷新」中开启 CarVista 的后台刷新。")
-                } else {
-                    Text("iOS 决定后台检查何时运行。有可用备份时，CarVista 会尝试补回缺失的壁纸。")
                 }
             }
             Section {
@@ -113,6 +121,14 @@ struct WallpaperBackgroundRecoveryView: View {
         .alert("暂时无法开启后台补回通知", isPresented: $notificationRequestFailed) {
             Button("好", role: .cancel) {}
         }
+    }
+
+    private func recoveryMethod(_ title: String, description: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline.weight(.semibold))
+            Text(description).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
     }
 
     private var refreshStatusText: String {

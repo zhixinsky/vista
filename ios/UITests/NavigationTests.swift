@@ -61,9 +61,17 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(recovery.waitForExistence(timeout: 5))
         recovery.tap()
         XCTAssertTrue(app.navigationBars["后台壁纸补回"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["不要上滑关闭 CarVista"].exists)
-        XCTAssertTrue(app.staticTexts["后台 App 刷新"].exists)
+        XCTAssertTrue(app.staticTexts["为什么需要补回"].exists)
+        XCTAssertTrue(app.staticTexts["打开 App 时补回"].exists)
+        XCTAssertTrue(app.staticTexts["长时间没打开 App 时补回"].exists)
         capture(app, "11-Background-Wallpaper-Recovery")
+
+        let warning = app.staticTexts["想让后台补回生效，请不要上滑关闭 CarVista"]
+        for _ in 0..<3 {
+            if warning.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(warning.isHittable)
 
         let log = app.buttons["查看日志"]
         for _ in 0..<3 {
