@@ -1178,8 +1178,11 @@ struct CanvasSettingsView: View {
             Section {
                 Button { guide = true } label: { Label("使用指南", systemImage: "book") }
                 NavigationLink { SupportedVersionsView() } label: { Label("支持系统版本", systemImage: "iphone") }
+                NavigationLink { WallpaperBackgroundRecoveryView(appVersion: model.appVersion) } label: {
+                    Label("后台壁纸补回", systemImage: "arrow.clockwise.circle")
+                }
                 NavigationLink { BackupsView() } label: { Label("备份与恢复", systemImage: "arrow.uturn.backward") }
-                NavigationLink { HelpView() } label: { Label("安装检查与诊断", systemImage: "stethoscope") }
+                NavigationLink { HelpView() } label: { Label("检查与诊断", systemImage: "stethoscope") }
             }
             Section("关于") {
                 NavigationLink { AppUpdateView() } label: { Label("检查 App 更新", systemImage: "arrow.down.circle") }

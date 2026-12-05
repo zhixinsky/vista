@@ -50,6 +50,30 @@ final class NavigationTests: XCTestCase {
         app.buttons["guide.done"].tap()
         XCTAssertTrue(app.navigationBars["壁纸"].waitForExistence(timeout: 5))
     }
+    func testBackgroundWallpaperRecoveryOpensFromSettings() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-CCGuideSeen", "YES", "-CarVistaOfflineCatalog"]
+        app.launch()
+        let settings = app.tabBars.buttons["设置"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        let recovery = app.buttons["后台壁纸补回"]
+        XCTAssertTrue(recovery.waitForExistence(timeout: 5))
+        recovery.tap()
+        XCTAssertTrue(app.navigationBars["后台壁纸补回"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["不要上滑关闭 CarVista"].exists)
+        XCTAssertTrue(app.staticTexts["后台 App 刷新"].exists)
+        capture(app, "11-Background-Wallpaper-Recovery")
+
+        let log = app.buttons["查看日志"]
+        for _ in 0..<3 {
+            if log.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(log.isHittable)
+        log.tap()
+        XCTAssertTrue(app.navigationBars["壁纸恢复日志"].waitForExistence(timeout: 5))
+    }
     func testDiagnosticReportExportIsDisabledBeforeGeneration() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-CCGuideSeen", "YES", "-CarVistaOfflineCatalog"]
@@ -57,14 +81,14 @@ final class NavigationTests: XCTestCase {
         let settings = app.tabBars.buttons["设置"]
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
         settings.tap()
-        let diagnostics = app.buttons["安装检查与诊断"]
+        let diagnostics = app.buttons["检查与诊断"]
         for _ in 0..<3 {
             if diagnostics.isHittable { break }
             app.swipeUp()
         }
         XCTAssertTrue(diagnostics.waitForExistence(timeout: 5))
         diagnostics.tap()
-        XCTAssertTrue(app.navigationBars["安装检查与诊断"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["检查与诊断"].waitForExistence(timeout: 5))
 
         let export = app.buttons["导出报告"]
         for _ in 0..<4 {

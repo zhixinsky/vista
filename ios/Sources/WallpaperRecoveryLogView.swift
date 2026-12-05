@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
-struct WallpaperRecoveryLogSection: View {
+struct WallpaperBackgroundRecoveryView: View {
     private struct ExportFile: Identifiable {
         let url: URL
         var id: URL { url }
@@ -17,55 +17,87 @@ struct WallpaperRecoveryLogSection: View {
     @State private var exportFailed = false
     @State private var exportFile: ExportFile?
     @State private var temporaryExportURL: URL?
-    @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
+    @State private var refreshStatus: UIBackgroundRefreshStatus?
+    @State private var notificationStatus: UNAuthorizationStatus?
     @State private var requestingNotifications = false
     @State private var notificationRequestFailed = false
 
     var body: some View {
-        Section {
-            if readFailed {
-                Text("暂时无法读取本机日志").foregroundStyle(.secondary)
-            } else {
-                let lastCheck = events.last { $0.kind == .checked }
-                let lastRun = events.last { $0.source == .background && $0.kind == .started }
-                let lastRepair = events.last { $0.check?.hasRestoredWallpapers == true }
-                summaryRow("最近检查", event: lastCheck, empty: "暂无检查记录", showResult: true)
-                let hasBackgroundRequest = events.contains { $0.source == .background && $0.kind == .requested }
-                let backgroundStatus = hasBackgroundRequest ? "曾提交请求，暂无运行记录" : "暂无运行记录"
-                summaryRow("最近后台运行", event: lastRun, empty: backgroundStatus, showResult: false)
-                summaryRow("最近补回", event: lastRepair, empty: "暂无补回记录", showResult: true)
-            }
-            Button {
-                if notificationStatus == .notDetermined {
-                    requestNotifications()
-                } else if let url = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(url)
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("不要上滑关闭 CarVista", systemImage: "exclamationmark.triangle.fill")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .symbolRenderingMode(.multicolor)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("回到主屏幕或锁屏即可。若在多任务界面上滑划掉 CarVista，iOS 可能不会再启动后台任务，壁纸也可能无法自动补回。已经划掉的话，请重新打开一次 CarVista。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
-            } label: {
-                Label(notificationStatus == .notDetermined ? "开启后台补回通知" : "管理后台补回通知",
-                      systemImage: "bell")
+                .padding(.vertical, 6)
             }
-            .disabled(requestingNotifications)
-            NavigationLink("查看日志") { WallpaperRecoveryTimeline() }
-            Button {
-                exportLog()
-            } label: {
-                if exporting {
-                    Label("正在准备日志…", systemImage: "square.and.arrow.up")
+            Section {
+                LabeledContent("后台 App 刷新", value: refreshStatusText)
+                if readFailed {
+                    Text("暂时无法读取本机日志").foregroundStyle(.secondary)
                 } else {
-                    Label("导出日志", systemImage: "square.and.arrow.up")
+                    let lastRun = events.last { $0.source == .background && $0.kind == .started }
+                    let lastRepair = events.last { $0.source == .background && $0.check?.hasRestoredWallpapers == true }
+                    summaryRow("最近后台运行", event: lastRun, empty: "暂无运行记录", showResult: false)
+                    summaryRow("最近后台补回", event: lastRepair, empty: "暂无补回记录", showResult: true)
+                }
+            } header: {
+                Text("运行状态")
+            } footer: {
+                if refreshStatus == .denied {
+                    Text("请在 iPhone 的「设置 → 通用 → 后台 App 刷新」中开启 CarVista 的后台刷新。")
+                } else {
+                    Text("iOS 决定后台检查何时运行。有可用备份时，CarVista 会尝试补回缺失的壁纸。")
                 }
             }
-            .disabled(exporting || temporaryExportURL != nil)
-        } header: {
-            Text("壁纸恢复日志")
-        } footer: {
-            Text("保留最近 14 天内的记录。可离线导出并存储到「文件」。")
+            Section {
+                if let notificationStatus {
+                    Button {
+                        if notificationStatus == .notDetermined {
+                            requestNotifications()
+                        } else if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        Label(notificationStatus == .notDetermined ? "开启补回通知" : "管理补回通知", systemImage: "bell")
+                    }
+                    .disabled(requestingNotifications)
+                }
+            } header: {
+                Text("补回通知")
+            } footer: {
+                Text("后台实际补回壁纸后，可以收到 iPhone 通知。")
+            }
+            Section {
+                NavigationLink("查看日志") { WallpaperRecoveryTimeline() }
+                Button {
+                    exportLog()
+                } label: {
+                    Label(exporting ? "正在准备日志…" : "导出日志", systemImage: "square.and.arrow.up")
+                }
+                .disabled(exporting || temporaryExportURL != nil)
+            } header: {
+                Text("壁纸恢复日志")
+            } footer: {
+                Text("保留最近 14 天内的记录。可离线导出并存储到「文件」。")
+            }
         }
+        .navigationTitle("后台壁纸补回")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await refresh() }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
+            refreshStatus = UIApplication.shared.backgroundRefreshStatus
             notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.backgroundRefreshStatusDidChangeNotification)) { _ in
+            refreshStatus = UIApplication.shared.backgroundRefreshStatus
         }
         .onReceive(NotificationCenter.default.publisher(for: WallpaperRecoveryLog.didWrite)) { _ in
             Task { await refresh() }
@@ -80,6 +112,16 @@ struct WallpaperRecoveryLogSection: View {
         }
         .alert("暂时无法开启后台补回通知", isPresented: $notificationRequestFailed) {
             Button("好", role: .cancel) {}
+        }
+    }
+
+    private var refreshStatusText: String {
+        guard let refreshStatus else { return "正在检查…" }
+        switch refreshStatus {
+        case .available: return "可用"
+        case .denied: return "未开启"
+        case .restricted: return "受系统限制"
+        @unknown default: return "未知"
         }
     }
 
