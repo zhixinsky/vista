@@ -36,8 +36,10 @@ struct WallpaperBackgroundRecoveryView: View {
             }
             Section {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("想让后台补回生效，请不要上滑关闭 CarVista", systemImage: "exclamationmark.triangle.fill")
+                    Label("请不要上滑关闭CarVista", systemImage: "exclamationmark.triangle.fill")
                         .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .foregroundStyle(.primary)
                         .symbolRenderingMode(.multicolor)
                         .accessibilityAddTraits(.isHeader)
@@ -96,7 +98,7 @@ struct WallpaperBackgroundRecoveryView: View {
                 Text("保留最近 14 天内的记录。可离线导出并存储到「文件」。")
             }
         }
-        .navigationTitle("后台壁纸补回")
+        .navigationTitle("自动壁纸补回")
         .navigationBarTitleDisplayMode(.inline)
         .task { await refresh() }
         .task(id: scenePhase) {
