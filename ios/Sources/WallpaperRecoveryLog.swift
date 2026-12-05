@@ -60,7 +60,11 @@ struct RecoveryCheck: Codable, Sendable {
     }
 
     var hasRestoredWallpapers: Bool {
-        (repaired ?? 0) > 0 || (regeneratedRestored ?? 0) > 0
+        restoredWallpaperCount > 0
+    }
+
+    var restoredWallpaperCount: Int {
+        (repaired ?? 0) + (regeneratedRestored ?? 0)
     }
 
     var restoredCustomWallpaperCount: Int {
@@ -165,6 +169,13 @@ struct WallpaperRecoveryEvent: Codable, Identifiable, Sendable {
             case "restart_notification_not_allowed": return "未获得系统通知权限，保留 App 内重启提示"
             case "restart_notification_requested": return "已向 iOS 提交壁纸补回通知"
             case "restart_notification_failed": return "壁纸补回成功，系统通知提交失败"
+            case "recovery_notification_not_allowed": return "壁纸已在后台补回，尚未获得系统通知权限"
+            case "recovery_notification_requested": return "已向 iOS 提交后台补回通知"
+            case "recovery_notification_failed": return "壁纸已在后台补回，系统通知提交失败"
+            case "scheduler_pending_kept": return "系统队列已有后台请求，保留原预约"
+            case "scheduler_request_missing": return "系统队列中已找不到上次提交的后台请求"
+            case "scheduler_unmatched_start": return "后台任务已启动，未匹配到本地保存的请求"
+            case "scheduler_finished": return ok == true ? "后台任务已向 iOS 报告成功" : "后台任务已向 iOS 报告未完成"
             case "carplay_screen_connected": return "检测到 CarPlay 屏幕接入"
             case "carplay_screen_disconnected": return "检测到 CarPlay 屏幕断开"
             case "restart_prompt_inactive": return "补回时界面不便提示重启"
@@ -273,6 +284,17 @@ final class WallpaperRecoveryLog: @unchecked Sendable {
     }
 }
 
+struct WallpaperBackgroundRefreshSnapshot: Encodable, Equatable, Sendable {
+    enum Status: String, Encodable, Sendable {
+        case available, denied, restricted, unknown
+    }
+
+    let status: Status
+    let hasPendingRequest: Bool
+    let earliestBeginDate: Date?
+    let trackedRequestID: UUID?
+}
+
 struct WallpaperRecoveryExport: Encodable, Sendable {
     struct Summary: Encodable, Sendable {
         let lastCheck: WallpaperRecoveryEvent?
@@ -287,12 +309,15 @@ struct WallpaperRecoveryExport: Encodable, Sendable {
     let firstEventAt: Date?
     let lastEventAt: Date?
     let summary: Summary
+    let backgroundRefresh: WallpaperBackgroundRefreshSnapshot?
     let events: [WallpaperRecoveryEvent]
 
-    init(events: [WallpaperRecoveryEvent], appVersion: String, iOSVersion: String) {
+    init(events: [WallpaperRecoveryEvent], appVersion: String, iOSVersion: String,
+         backgroundRefresh: WallpaperBackgroundRefreshSnapshot? = nil) {
         self.events = events
         self.appVersion = appVersion
         self.iOSVersion = iOSVersion
+        self.backgroundRefresh = backgroundRefresh
         firstEventAt = events.first?.date
         lastEventAt = events.last?.date
         summary = Summary(

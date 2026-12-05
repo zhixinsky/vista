@@ -57,4 +57,22 @@ final class WallpaperRecoveryLogTests: XCTestCase {
         XCTAssertFalse(json.contains("/private/example"))
         XCTAssertFalse(json.contains("sensitive diagnostic"))
     }
+
+    func testExportIncludesCurrentBackgroundQueueState() throws {
+        let runID = UUID()
+        let earliest = Date(timeIntervalSince1970: 1_800_000_000)
+        let event = WallpaperRecoveryEvent(.background, .requested, runID: runID, earliest: earliest)
+        let queue = WallpaperBackgroundRefreshSnapshot(status: .available, hasPendingRequest: true,
+                                                      earliestBeginDate: earliest, trackedRequestID: runID)
+        let report = WallpaperRecoveryExport(events: [event], appVersion: "test", iOSVersion: "test",
+                                             backgroundRefresh: queue)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let object = try JSONSerialization.jsonObject(with: encoder.encode(report)) as? [String: Any]
+        let snapshot = try XCTUnwrap(object?["backgroundRefresh"] as? [String: Any])
+        XCTAssertEqual(snapshot["status"] as? String, "available")
+        XCTAssertEqual(snapshot["hasPendingRequest"] as? Bool, true)
+        XCTAssertEqual(snapshot["trackedRequestID"] as? String, runID.uuidString)
+        XCTAssertEqual(snapshot["earliestBeginDate"] as? String, ISO8601DateFormatter().string(from: earliest))
+    }
 }

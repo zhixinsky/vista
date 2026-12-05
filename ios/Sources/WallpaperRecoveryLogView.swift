@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import UIKit
+import UserNotifications
 
 struct WallpaperRecoveryLogSection: View {
     private struct ExportFile: Identifiable {
@@ -9,12 +10,16 @@ struct WallpaperRecoveryLogSection: View {
     }
 
     let appVersion: String
+    @Environment(\.scenePhase) private var scenePhase
     @State private var events: [WallpaperRecoveryEvent] = []
     @State private var readFailed = false
     @State private var exporting = false
     @State private var exportFailed = false
     @State private var exportFile: ExportFile?
     @State private var temporaryExportURL: URL?
+    @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
+    @State private var requestingNotifications = false
+    @State private var notificationRequestFailed = false
 
     var body: some View {
         Section {
@@ -26,10 +31,21 @@ struct WallpaperRecoveryLogSection: View {
                 let lastRepair = events.last { $0.check?.hasRestoredWallpapers == true }
                 summaryRow("最近检查", event: lastCheck, empty: "暂无检查记录", showResult: true)
                 let hasBackgroundRequest = events.contains { $0.source == .background && $0.kind == .requested }
-                let backgroundStatus = hasBackgroundRequest ? "已提交，暂无运行记录" : "暂无运行记录"
+                let backgroundStatus = hasBackgroundRequest ? "曾提交请求，暂无运行记录" : "暂无运行记录"
                 summaryRow("最近后台运行", event: lastRun, empty: backgroundStatus, showResult: false)
                 summaryRow("最近补回", event: lastRepair, empty: "暂无补回记录", showResult: true)
             }
+            Button {
+                if notificationStatus == .notDetermined {
+                    requestNotifications()
+                } else if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            } label: {
+                Label(notificationStatus == .notDetermined ? "开启后台补回通知" : "管理后台补回通知",
+                      systemImage: "bell")
+            }
+            .disabled(requestingNotifications)
             NavigationLink("查看日志") { WallpaperRecoveryTimeline() }
             Button {
                 exportLog()
@@ -47,6 +63,10 @@ struct WallpaperRecoveryLogSection: View {
             Text("保留最近 14 天内的记录。可离线导出并存储到「文件」。")
         }
         .task { await refresh() }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        }
         .onReceive(NotificationCenter.default.publisher(for: WallpaperRecoveryLog.didWrite)) { _ in
             Task { await refresh() }
         }
@@ -57,6 +77,23 @@ struct WallpaperRecoveryLogSection: View {
             Button("好", role: .cancel) {}
         } message: {
             Text("请解锁设备并重试。")
+        }
+        .alert("暂时无法开启后台补回通知", isPresented: $notificationRequestFailed) {
+            Button("好", role: .cancel) {}
+        }
+    }
+
+    private func requestNotifications() {
+        requestingNotifications = true
+        Task {
+            defer { requestingNotifications = false }
+            let center = UNUserNotificationCenter.current()
+            do {
+                _ = try await center.requestAuthorization(options: [.alert])
+                notificationStatus = await center.notificationSettings().authorizationStatus
+            } catch {
+                notificationRequestFailed = true
+            }
         }
     }
 
@@ -87,8 +124,10 @@ struct WallpaperRecoveryLogSection: View {
         Task {
             defer { exporting = false }
             do {
+                let backgroundRefresh = await WallpaperBackgroundRecovery.shared.refreshSnapshot()
                 let snapshot = try await WallpaperRecoveryLog.shared.snapshot()
-                let report = WallpaperRecoveryExport(events: snapshot, appVersion: appVersion, iOSVersion: iOSVersion)
+                let report = WallpaperRecoveryExport(events: snapshot, appVersion: appVersion, iOSVersion: iOSVersion,
+                                                     backgroundRefresh: backgroundRefresh)
                 let url = try await Task.detached(priority: .utility) { try report.writeTemporaryFile() }.value
                 temporaryExportURL = url
                 exportFile = ExportFile(url: url)
@@ -139,7 +178,7 @@ private struct WallpaperRecoveryTimeline: View {
                         Text(event.summary)
                         Text(event.date.formatted(date: .abbreviated, time: .standard) + " · " + event.source.label)
                             .font(.footnote).foregroundStyle(.secondary)
-                        if let earliest = event.earliest, event.kind == .requested {
+                        if let earliest = event.earliest {
                             let label = event.source == .connection ? "预计复查时间 " : "最早可运行时间 "
                             Text(label + earliest.formatted(date: .abbreviated, time: .shortened))
                                 .font(.footnote).foregroundStyle(.secondary)

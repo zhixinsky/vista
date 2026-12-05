@@ -178,13 +178,24 @@ final class WallpaperRecoveryAppDelegate: NSObject, UIApplicationDelegate {
 
 @MainActor
 final class WallpaperBackgroundRecovery {
+    private struct TrackedRequest {
+        let id: UUID
+        let earliest: Date?
+    }
+
+    private struct PendingRequest: Sendable {
+        let earliest: Date?
+    }
+
     static let shared = WallpaperBackgroundRecovery()
     private let identifier = "local.carvista.wallpaper-refresh"
     private let requestIDKey = "CarVistaWallpaperRefreshRequestID"
     private let log = WallpaperRecoveryLog.shared
     private var registered = false
-    private var checkingPending = false
     private var checkingEligibility = false
+    private var schedulingTask: Task<Void, Never>?
+    private var launchCount = 0
+    private var lastReportedPending: WallpaperBackgroundRefreshSnapshot?
 
     func register() {
         registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
@@ -200,7 +211,7 @@ final class WallpaperBackgroundRecovery {
     }
 
     func scheduleIfEligible() {
-        guard registered, !checkingEligibility, !checkingPending else { return }
+        guard registered, !checkingEligibility, schedulingTask == nil else { return }
         checkingEligibility = true
         wallpaperWorkQueue.async {
             let eligible = CCEngine.hasWallpaperRecoveryCopies()
@@ -211,38 +222,114 @@ final class WallpaperBackgroundRecovery {
         }
     }
 
-    private func schedule() {
-        guard registered, !checkingPending else { return }
-        checkingPending = true
+    private var trackedRequest: TrackedRequest? {
+        let defaults = UserDefaults.standard
+        if let record = defaults.dictionary(forKey: requestIDKey),
+           let id = (record["id"] as? String).flatMap(UUID.init(uuidString:)) {
+            return TrackedRequest(id: id, earliest: record["earliest"] as? Date)
+        }
+        // Accept request identifiers saved by earlier versions.
+        return defaults.string(forKey: requestIDKey).flatMap(UUID.init(uuidString:))
+            .map { TrackedRequest(id: $0, earliest: nil) }
+    }
+
+    private func pendingRequest() async -> PendingRequest? {
         let identifier = self.identifier
-        BGTaskScheduler.shared.getPendingTaskRequests { requests in
-            let alreadyScheduled = requests.contains { $0.identifier == identifier }
-            Task { @MainActor in
-                self.checkingPending = false
-                guard !alreadyScheduled else { return }
-                let runID = UUID()
-                let earliest = Date().addingTimeInterval(15 * 60)
-                let request = BGAppRefreshTaskRequest(identifier: self.identifier)
-                request.earliestBeginDate = earliest
-                do {
-                    try BGTaskScheduler.shared.submit(request)
-                    UserDefaults.standard.set(runID.uuidString, forKey: self.requestIDKey)
-                    self.log.record(.init(.background, .requested, runID: runID, earliest: earliest))
-                } catch {
-                    let errorCode = (error as NSError).code
-                    self.log.record(.init(.background, .schedulerError, runID: runID,
-                                          code: "scheduler_\(errorCode)", earliest: earliest))
-                }
+        return await withCheckedContinuation { continuation in
+            BGTaskScheduler.shared.getPendingTaskRequests { requests in
+                let match = requests.first { $0.identifier == identifier }
+                continuation.resume(returning: match.map { PendingRequest(earliest: $0.earliestBeginDate) })
             }
         }
     }
 
+    func refreshSnapshot() async -> WallpaperBackgroundRefreshSnapshot {
+        while true {
+            await schedulingTask?.value
+            let observedLaunchCount = launchCount
+            let observedRequestID = trackedRequest?.id
+            let pending = await pendingRequest()
+            guard observedLaunchCount == launchCount, observedRequestID == trackedRequest?.id else { continue }
+            return makeSnapshot(pending: pending)
+        }
+    }
+
+    private func makeSnapshot(pending: PendingRequest?) -> WallpaperBackgroundRefreshSnapshot {
+        let status: WallpaperBackgroundRefreshSnapshot.Status
+        switch UIApplication.shared.backgroundRefreshStatus {
+        case .available: status = .available
+        case .denied: status = .denied
+        case .restricted: status = .restricted
+        @unknown default: status = .unknown
+        }
+        return .init(status: status, hasPendingRequest: pending != nil,
+                     earliestBeginDate: pending?.earliest, trackedRequestID: trackedRequest?.id)
+    }
+
+    @discardableResult
+    private func schedule() -> Task<Void, Never>? {
+        guard registered else { return nil }
+        if let schedulingTask { return schedulingTask }
+
+        let task = Task {
+            defer { schedulingTask = nil }
+            while true {
+                let observedLaunchCount = launchCount
+                let pending = await pendingRequest()
+                // A launch may have consumed the request while the query was in flight.
+                guard observedLaunchCount == launchCount else { continue }
+                reconcile(pending)
+                return
+            }
+        }
+        schedulingTask = task
+        return task
+    }
+
+    private func reconcile(_ pending: PendingRequest?) {
+        if let pending {
+            let snapshot = makeSnapshot(pending: pending)
+            if snapshot != lastReportedPending {
+                log.record(.init(.background, .signal, runID: snapshot.trackedRequestID,
+                                 code: "scheduler_pending_kept", earliest: pending.earliest))
+                lastReportedPending = snapshot
+            }
+            return
+        }
+
+        lastReportedPending = nil
+        if let tracked = trackedRequest {
+            UserDefaults.standard.removeObject(forKey: requestIDKey)
+            log.record(.init(.background, .signal, runID: tracked.id,
+                             code: "scheduler_request_missing", earliest: tracked.earliest))
+        }
+
+        let runID = UUID()
+        let earliest = Date().addingTimeInterval(15 * 60)
+        let request = BGAppRefreshTaskRequest(identifier: identifier)
+        request.earliestBeginDate = earliest
+        do {
+            try BGTaskScheduler.shared.submit(request)
+            UserDefaults.standard.set(["id": runID.uuidString, "earliest": earliest] as [String: Any],
+                                      forKey: requestIDKey)
+            log.record(.init(.background, .requested, runID: runID, earliest: earliest))
+        } catch {
+            let errorCode = (error as NSError).code
+            log.record(.init(.background, .schedulerError, runID: runID,
+                             code: "scheduler_\(errorCode)", earliest: earliest))
+        }
+    }
+
     private func handle(_ task: BGAppRefreshTask) {
-        let runID = UserDefaults.standard.string(forKey: requestIDKey).flatMap { UUID(uuidString: $0) } ?? UUID()
-        UserDefaults.standard.removeObject(forKey: requestIDKey)
+        launchCount += 1
+        let tracked = trackedRequest
+        let startedAt = Date()
+        let matchesTrackedRequest = tracked.map { $0.earliest.map { $0 <= startedAt } ?? true } ?? false
+        let runID = (matchesTrackedRequest ? tracked?.id : nil) ?? UUID()
+        if matchesTrackedRequest { UserDefaults.standard.removeObject(forKey: requestIDKey) }
         let budget = WallpaperRecoveryBudget()
         let connection = CarPlayConnectionEvidence.currentSession()
-        let run = WallpaperRefreshRun(task)
+        let run = WallpaperRefreshRun(task, runID: runID, log: log)
         task.expirationHandler = {
             budget.cancel()
             WallpaperRecoveryLog.shared.record(.init(.background, .expired, runID: runID))
@@ -250,7 +337,10 @@ final class WallpaperBackgroundRecovery {
         }
         log.record(.init(.background, .started, runID: runID,
                          code: UIApplication.shared.isProtectedDataAvailable ? nil : "protected_data_unavailable"))
-        schedule()
+        if !matchesTrackedRequest {
+            log.record(.init(.background, .signal, runID: runID, code: "scheduler_unmatched_start"))
+        }
+        let nextRequest = schedule()
         let log = self.log
         wallpaperWorkQueue.async {
             let result = autoreleasepool {
@@ -260,12 +350,42 @@ final class WallpaperBackgroundRecovery {
             let completed = !budget.isCancelled() && !check.isFailure
             log.record(.init(.background, .checked, runID: runID, check: check))
             Task { @MainActor in
-                let request = PendingCarPlayRecoveryRestart.record(check: check, runID: runID,
+                PendingCarPlayRecoveryRestart.record(check: check, runID: runID,
                     connectedAtStart: connection, source: .background)
-                await PendingCarPlayRecoveryRestart.notifyInBackground(request, source: .background)
+                await self.notifyRestoration(check, runID: runID)
+                await nextRequest?.value
                 await log.flush()
-                run.complete(completed)
+                run.complete(completed && !budget.isCancelled())
+                await log.flush()
             }
+        }
+    }
+
+    private func notifyRestoration(_ check: RecoveryCheck, runID: UUID) async {
+        let count = check.restoredWallpaperCount
+        guard count > 0 else { return }
+
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized ||
+              settings.authorizationStatus == .provisional || settings.authorizationStatus == .ephemeral else {
+            log.record(.init(.background, .signal, runID: runID,
+                code: "recovery_notification_not_allowed", count: count))
+            return
+        }
+
+        let content = UNMutableNotificationContent()
+        content.title = "CarPlay 壁纸已补回"
+        content.body = "CarVista 已在后台补回 \(count) 个壁纸槽位。"
+        let request = UNNotificationRequest(identifier: "carvista.background-recovery.\(runID.uuidString)",
+                                            content: content, trigger: nil)
+        do {
+            try await center.add(request)
+            log.record(.init(.background, .signal, runID: runID,
+                code: "recovery_notification_requested", count: count))
+        } catch {
+            log.record(.init(.background, .signal, runID: runID,
+                code: "recovery_notification_failed", ok: false, count: count))
         }
     }
 }
@@ -273,13 +393,20 @@ final class WallpaperBackgroundRecovery {
 @MainActor
 private final class WallpaperRefreshRun {
     private var task: BGAppRefreshTask?
+    private let runID: UUID
+    private let log: WallpaperRecoveryLog
 
-    init(_ task: BGAppRefreshTask) { self.task = task }
+    init(_ task: BGAppRefreshTask, runID: UUID, log: WallpaperRecoveryLog) {
+        self.task = task
+        self.runID = runID
+        self.log = log
+    }
 
     func complete(_ success: Bool) {
         guard let task else { return }
         self.task = nil
         task.expirationHandler = nil
+        log.record(.init(.background, .signal, runID: runID, code: "scheduler_finished", ok: success))
         task.setTaskCompleted(success: success)
     }
 }
