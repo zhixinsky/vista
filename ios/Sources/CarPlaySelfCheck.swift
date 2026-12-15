@@ -126,7 +126,6 @@ struct CarPlaySelfCheckView: View {
                         row("设备信息", detail: deviceDescription, good: true)
                         row("CarVista 版本", detail: model.appVersion, good: true)
                         row("系统兼容性", detail: "iOS \(UIDevice.current.systemVersion)", good: supported)
-                        row("App Group", detail: model.appGroupStatus, good: model.worseQueryAvailable)
                         row("写入通道", detail: model.accessChannelStatus, good: accessChannelGood)
                         if checked, let failure = model.hotd0gFailureDetail {
                             // The stage names the step that refused: carrier means
