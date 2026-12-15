@@ -183,11 +183,27 @@ final class WorkshopModel: ObservableObject {
     var hasAppGroup: Bool {
         !group.isEmpty && FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil
     }
-    var hasAccessBackend: Bool { supportsCarPlaySystem && hasAppGroup }
+    // Either channel is enough: worse_query through the App Group, or the
+    // built-in Hotd0g chain, which needs no App Group at all.
+    var hasAccessBackend: Bool { supportsCarPlaySystem && CCEngine.accessAvailable() }
     var accessPreparationMessage: String {
         guard supportsCarPlaySystem else { return CarPlayCompatibility.supportSummary + "。" }
-        if group.isEmpty { return "当前安装缺少 App Group，请用提供 App Group 的签名方式重新安装。" }
-        return "App Group 已声明，但系统未返回对应容器，请检查签名配置。"
+        if hasAppGroup { return "App Group 已声明，但系统未返回对应容器，请检查签名配置。" }
+        if CCEngine.accessAvailable() {
+            return "当前安装没有 App Group，写入会走 Hotd0g 通道。这条通道依赖已公开的漏洞，系统更新后可能失效，以自检结论为准。"
+        }
+        return "当前安装既没有可用的 App Group，也没有可用的 Hotd0g 通道。请换用提供 App Group 的签名方式，或确认设备已登录 iCloud Drive 后重试。"
+    }
+    var accessChannelStatus: String {
+        if hasAppGroup { return "App Group + worse_query" }
+        guard let probe = selfCheckResult?["hotd0g"] as? [String: Any] else {
+            return CCEngine.accessChannel()
+        }
+        if probe["ok"] as? Bool == true { return "Hotd0g（握手可用）" }
+        let stage = probe["stage"] as? String ?? ""
+        let error = (probe["error"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            ?? (probe["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? ""
+        return "Hotd0g 不可用" + (stage.isEmpty ? "" : "（\(stage)）") + (error.isEmpty ? "" : "：\(error)")
     }
     let requiredCacheColors = 6
     var cacheColorCount: Int { Set(targets.filter(\.editable).compactMap(\.cacheColor)).count }
@@ -597,6 +613,7 @@ final class WorkshopModel: ObservableObject {
             "appGroup": group, "root": root, "message": message, "issues": issues,
             "targets": targets.map(\.raw), "selfCheck": selfCheckResult ?? [:],
             "appVersion": version, "appGroupStatus": appGroupStatus,
+            "accessChannel": accessChannelStatus,
             "lastScan": lastScanSummary ?? "本次启动尚未查找",
             "lastApply": lastApplySummary ?? "本次启动尚未应用",
             "lastUnlock": lastUnlockSummary ?? "本次启动尚未解锁",

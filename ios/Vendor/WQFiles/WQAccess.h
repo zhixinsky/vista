@@ -263,4 +263,12 @@ NSString *wq_app_backup_root(void);
 BOOL wq_is_backup_storage_path(NSString *path);
 NSString *_Nullable wq_backup_original_path(NSString *backupPath);
 
+// Whether this install has any write channel at all: an App Group for
+// worse_query, or the built-in Hotd0g (VoiceShortcuts) chain.
+BOOL wq_access_available(void);
+// Handshake + one real grant report, cached briefly. Keys: ok, stage, detail,
+// error, ms. Blocks on the XPC round trips the first time; call off the main
+// thread.
+NSDictionary<NSString *, id> *wq_hotd0g_probe(BOOL force);
+
 NS_ASSUME_NONNULL_END

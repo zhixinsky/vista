@@ -16,6 +16,14 @@
 #import "WQCore.h"
 #import "WQAccessSafety.h"
 #import "WQLocalization.h"
+// The Hotd0g bridge is vendored in Vendor/Hotd0g. Anything built without it
+// simply has one fewer channel instead of failing to compile.
+#if __has_include("hotd0g.h")
+#import "hotd0g.h"
+#define WQ_HAS_HOTD0G 1
+#else
+#define WQ_HAS_HOTD0G 0
+#endif
 #import <dlfcn.h>
 #import <objc/message.h>
 #import <dirent.h>
@@ -279,6 +287,189 @@ static BOOL wq_grant_opens(NSString *path)
     return errno != EPERM;
 }
 
+#pragma mark - Hotd0g fallback
+
+// The hotd0g (VoiceShortcuts) escape Drift's Hotd0g直刷 uses. It does not need
+// an App Group: `siriactionsd` hands back a sandbox extension for a path this
+// process cannot lstat, and the extension covers what is written below it. It
+// is the second channel here so a build signed without an App Group can still
+// reach the CarPlay cache, and it is tried only after worse_query declines.
+
+static NSLock *gHotd0gLock;
+static NSString *gHotd0gFailure;      // last refusal, "stage：message"
+static NSDate *gHotd0gFailedAt;
+// A refusal stands the channel down for a while. The XPC round trip costs
+// seconds when launchd is throttling siriactionsd, and wq_stat / wq_list would
+// otherwise pay that cost on every call.
+static const NSTimeInterval kHotd0gRetryWindow = 30;
+
+static void wq_hotd0g_setup(void)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        gHotd0gLock = [NSLock new];
+#if WQ_HAS_HOTD0G
+        hd_set_logger(^(NSString *line) { wq_log(@"[hotd0g] %@", line); });
+#endif
+    });
+}
+
+// The chain was published for iOS 15.0 and still resolved on iOS 27.3 final;
+// the app's own floor is higher, so only the lower bound is checked here.
+static BOOL wq_hotd0g_supported(NSString **reason)
+{
+#if WQ_HAS_HOTD0G
+    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 17) {
+        if (reason) *reason = @"Hotd0g 通道从 iOS 17.0 起可用。";
+        return NO;
+    }
+    return YES;
+#else
+    if (reason) *reason = @"这个构建没有包含 Hotd0g 桥接。";
+    return NO;
+#endif
+}
+
+static BOOL wq_hotd0g_recently_refused(void)
+{
+    wq_hotd0g_setup();
+    [gHotd0gLock lock];
+    BOOL refused = gHotd0gFailedAt != nil
+        && -[gHotd0gFailedAt timeIntervalSinceNow] < kHotd0gRetryWindow;
+    [gHotd0gLock unlock];
+    return refused;
+}
+
+#if WQ_HAS_HOTD0G
+static NSDictionary<NSString *, id> *wq_hotd0g_report(BOOL ok, NSString *stage,
+                                                      NSString *detail, double milliseconds)
+{
+    return @{ @"ok": @(ok), @"stage": stage ?: @"probe",
+              @"detail": detail ?: @"", @"error": ok ? @"" : (detail ?: @""),
+              @"ms": @(milliseconds) };
+}
+#endif
+
+NSDictionary<NSString *, id> *wq_hotd0g_probe(BOOL force)
+{
+    wq_hotd0g_setup();
+    NSString *reason = nil;
+    if (!wq_hotd0g_supported(&reason)) {
+        return @{ @"ok": @NO, @"stage": @"build", @"detail": reason ?: @"",
+                  @"error": reason ?: @"", @"ms": @0 };
+    }
+#if !WQ_HAS_HOTD0G
+    return @{ @"ok": @NO, @"stage": @"build", @"detail": @"没有 Hotd0g 桥接",
+              @"error": @"没有 Hotd0g 桥接", @"ms": @0 };
+#else
+    // A probe is one handshake plus one real grant, not a verdict on the
+    // device: cache it briefly so the self-check cannot spawn the daemon once
+    // per row.
+    static NSDictionary<NSString *, id> *cached;
+    static NSDate *cachedAt;
+    static NSLock *probeLock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ probeLock = [NSLock new]; });
+    [probeLock lock];
+    if (cached && !force
+        && -[cachedAt timeIntervalSinceNow] < ([cached[@"ok"] boolValue] ? 10 : 30)) {
+        NSDictionary *report = cached;
+        [probeLock unlock];
+        return report;
+    }
+    [gHotd0gLock lock];
+    BOOL standDown = gHotd0gFailedAt != nil
+        && -[gHotd0gFailedAt timeIntervalSinceNow] < kHotd0gRetryWindow;
+    [gHotd0gLock unlock];
+    if (standDown && !force) {
+        NSDictionary *report = wq_hotd0g_report(NO, @"standby", gHotd0gFailure ?: @"上一次授权失败，稍后再试", 0);
+        [probeLock unlock];
+        return report;
+    }
+    NSDate *started = [NSDate date];
+    NSDictionary *raw = hd_probe();
+    BOOL ok = [raw[@"ok"] boolValue];
+    NSString *stage = @"connect";
+    NSString *detail = raw[@"error"] ?: @"";
+    if (ok) {
+        // A handshake only proves the daemon is up. One real extension on the
+        // containers root proves the whole chain — including the iCloud Drive
+        // carrier — still grants, which is the thing the write path needs.
+        NSDictionary *grant = hd_grant(@"/private/var/mobile/Containers");
+        int64_t handle = [grant[@"handle"] longLongValue];
+        ok = [grant[@"ok"] boolValue] && handle > 0;
+        if (handle > 0) (void)hd_release(handle);
+        if (!ok) {
+            stage = grant[@"stage"] ?: @"grant";
+            detail = grant[@"error"] ?: @"授权没有通过";
+        } else {
+            stage = @"probe";
+        }
+    }
+    double milliseconds = [[NSDate date] timeIntervalSinceDate:started] * 1000;
+    NSDictionary *report = wq_hotd0g_report(ok, stage, detail, milliseconds);
+    [gHotd0gLock lock];
+    if (ok) {
+        gHotd0gFailure = nil;
+        gHotd0gFailedAt = nil;
+    } else {
+        gHotd0gFailure = [NSString stringWithFormat:@"%@：%@", stage,
+                          detail.length ? detail : @"探测没有通过"];
+    }
+    [gHotd0gLock unlock];
+    cached = report;
+    cachedAt = [NSDate date];
+    [probeLock unlock];
+    wq_log(@"hotd0g probe: %@ (%.0f ms)", ok ? @"OK" : @"FAILED", milliseconds);
+    return report;
+#endif
+}
+
+// Consume one extension through the hotd0g bridge.
+static BOOL wq_hotd0g_grant(NSString *path, int64_t *outHandle)
+{
+    wq_hotd0g_setup();
+    if (!wq_hotd0g_supported(NULL) || wq_hotd0g_recently_refused()) return NO;
+#if WQ_HAS_HOTD0G
+    NSDictionary *raw = hd_grant(path);
+    int64_t handle = [raw[@"handle"] longLongValue];
+    BOOL ok = [raw[@"ok"] boolValue] && handle > 0;
+    NSString *stage = raw[@"stage"] ?: @"grant";
+    if (ok) {
+        [gHotd0gLock lock];
+        gHotd0gFailure = nil;
+        gHotd0gFailedAt = nil;
+        [gHotd0gLock unlock];
+        wq_log(@"hotd0g grant %@: OK（%@，handle %lld）", path, raw[@"route"] ?: @"?", (long long)handle);
+        if (outHandle) *outHandle = handle;
+        return YES;
+    }
+    if (handle > 0) wq_release_handle(handle);   // extension the chain did not want kept
+    NSString *failure = [NSString stringWithFormat:@"%@：%@", stage,
+                         [raw[@"error"] length] ? raw[@"error"] : @"未知原因"];
+    [gHotd0gLock lock];
+    gHotd0gFailure = failure;
+    gHotd0gFailedAt = [NSDate date];
+    [gHotd0gLock unlock];
+    wq_log(@"hotd0g grant %@: FAILED（%@）", path, failure);
+    // A dropped socket answers every later call with 4097; rebuild next time.
+    if ([stage isEqualToString:@"connect"] || [stage isEqualToString:@"resolve"]) hd_disconnect();
+    return NO;
+#else
+    (void)path;
+    (void)outHandle;
+    return NO;
+#endif
+}
+
+BOOL wq_access_available(void)
+{
+    // "Can be attempted", not "the last attempt succeeded": a refusal only
+    // stands the chain down for a retry window, and letting that flip this
+    // answer would disable the very buttons a retry comes from.
+    return wq_app_group().length > 0 || wq_hotd0g_supported(NULL);
+}
+
 BOOL wq_grant(NSString *path)
 {
     static dispatch_once_t once;
@@ -304,8 +495,21 @@ BOOL wq_grant(NSString *path)
     }
     struct stat st;
     if (lstat(key.fileSystemRepresentation, &st) != 0) {
+        // A path that does not exist yet can only be reached through the
+        // chain, and only when there is no App Group to try instead: with a
+        // group the caller already holds the parent folder, so asking the XPC
+        // service here would cost a round trip per created file.
+        BOOL granted = NO;
+        if (!wq_app_group().length) {
+            int64_t hotd0g = -1;
+            granted = wq_hotd0g_grant(key, &hotd0g);
+            if (granted) {
+                gGrants[key] = @(hotd0g);
+                [gGrantOrder addObject:key];
+            }
+        }
         [gGrantLock unlock];
-        return NO;  // worse_query needs an existing target
+        return granted;
     }
     // iOS 26 needs the alternative query flags; try the likely ones first so
     // a grant costs one query, and the other set only when that fails. A
@@ -344,6 +548,12 @@ BOOL wq_grant(NSString *path)
         preferAlt = usedAlt;
         if (usedAlt != !wq_system_areas_reachable())
             wq_log(@"grant: the %@ query flags work on this device", usedAlt ? @"alternative" : @"standard");
+    }
+    // worse_query had its turn (including "no App Group"): fall back to the
+    // Hotd0g chain for this one path.
+    if (handle < 0) {
+        int64_t hotd0g = -1;
+        if (wq_hotd0g_grant(key, &hotd0g)) handle = hotd0g;
     }
     if (handle >= 0) {  // failures are retried next time
         gGrants[key] = @(handle);
@@ -2484,9 +2694,10 @@ static void wq_full_scan_release(void)
 // wq_full_scan_end.
 static WQScanCancellation *wq_full_scan_begin(NSString *what, int64_t ids, double seconds, WQScanCancellation *caller)
 {
-    // Without an App Group no container can be opened or named, so a long
-    // scan would only produce a list of unusable folders.
-    if (!wq_app_group()) {
+    // Without any channel no container can be opened or named, so a long scan
+    // would only produce a list of unusable folders. The Hotd0g chain counts
+    // as a channel here: it can open a container the App Group route cannot.
+    if (!wq_access_available()) {
         atomic_store(&gFullScanDeclined, YES);
         wq_log(@"scan: no App Group; full scan of %@ skipped", what);
         return nil;

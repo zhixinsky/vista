@@ -68,6 +68,13 @@ struct CarPlaySelfCheckView: View {
         return model.hasRequiredCacheColors ? summary : summary + "，请到车机上点击生成缓存"
     }
     private var ready: Bool { model.carPlayReady }
+    // Without an App Group the Hotd0g handshake decides this row; before the
+    // probe finishes it stays neutral instead of showing a stale verdict.
+    private var accessChannelGood: Bool? {
+        if model.hasAppGroup { return true }
+        guard checked, let probe = result["hotd0g"] as? [String: Any] else { return nil }
+        return probe["ok"] as? Bool == true
+    }
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -80,6 +87,7 @@ struct CarPlaySelfCheckView: View {
                         row("CarVista 版本", detail: model.appVersion, good: true)
                         row("系统兼容性", detail: "iOS \(UIDevice.current.systemVersion)", good: supported)
                         row("App Group", detail: model.appGroupStatus, good: model.hasAppGroup)
+                        row("写入通道", detail: model.accessChannelStatus, good: accessChannelGood)
                         row("实际访问权限", detail: checked ? readable ? "目标壁纸目录可列出" : "尚未确认可读取目标壁纸目录" : "等待检索", good: checked ? readable : nil)
                         row("CarPlay 容器", detail: checked ? model.root.isEmpty ? "未定位，请重新检测" : "已定位并确认身份" : "等待检索", good: checked ? !model.root.isEmpty : nil)
                         row("壁纸缓存", detail: cacheDetail,

@@ -14,6 +14,8 @@ targets:
         buildPhase: resources
       - path: Vendor/WQFiles
         excludes: [LICENSE, tests]
+      - path: Vendor/Hotd0g
+        excludes: [LICENSE]
       - path: LICENSE
         buildPhase: resources
       - path: Vendor/NOTICE.md
@@ -41,7 +43,7 @@ targets:
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_ENTITLEMENTS: CarVista.entitlements
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge.h
-        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Vendor/WQFiles"
+        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Vendor/WQFiles $(SRCROOT)/Vendor/Hotd0g"
         CLANG_ENABLE_OBJC_ARC: YES
   CarVistaModelTests:
     type: bundle.unit-test

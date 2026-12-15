@@ -1225,8 +1225,8 @@ private struct SupportedVersionsView: View {
     var body: some View {
         List {
             Section {
-                versionRow("iOS 26.0–27.2.x", note: "需要 App Group")
-                versionRow("iOS 27.3 beta 1", note: "需要 App Group")
+                versionRow("iOS 26.0–27.2.x", note: "App Group 或 Hotd0g")
+                versionRow("iOS 27.3 beta 1", note: "App Group 或 Hotd0g")
             } header: {
                 Text("支持范围")
             } footer: {

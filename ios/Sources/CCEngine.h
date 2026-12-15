@@ -3,6 +3,13 @@
 NS_ASSUME_NONNULL_BEGIN
 @interface CCEngine : NSObject
 + (NSString *)appGroup;
+// YES when this install can write at all: an App Group for worse_query, or the
+// built-in Hotd0g (VoiceShortcuts) chain.
++ (BOOL)accessAvailable;
+// Which channel is in use, for the self-check and diagnostics.
++ (NSString *)accessChannel;
+// Cached Hotd0g handshake report (ok, stage, detail, error, ms).
++ (NSDictionary *)hotd0gProbe:(BOOL)force;
 + (NSString *)logs;
 + (void)cancelScan;
 + (NSDictionary *)discover:(BOOL)allowFullScan;

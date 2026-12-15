@@ -271,6 +271,14 @@ static NSString *CCRootForPath(NSString *path);
 
 @implementation CCEngine
 + (NSString *)appGroup { CCSetup(); return wq_app_group() ?: @""; }
++ (BOOL)accessAvailable { CCSetup(); return wq_access_available(); }
++ (NSString *)accessChannel {
+    CCSetup();
+    if (wq_app_group().length) return @"App Group + worse_query";
+    if (wq_access_available()) return @"Hotd0g";
+    return @"无可用通道";
+}
++ (NSDictionary *)hotd0gProbe:(BOOL)force { CCSetup(); return wq_hotd0g_probe(force); }
 + (NSString *)logs { return wq_log_text(); }
 + (void)cancelScan {
     @synchronized (CCEngine.class) { [CCScan cancel]; }
@@ -280,7 +288,7 @@ static NSString *CCRootForPath(NSString *path);
     CCSetup();
     WQScanCancellation *scan = WQScanCancellation.new;
     @synchronized (CCEngine.class) { CCScan = scan; }
-    if (!wq_app_group().length) return CCFail(@"签名未提供 App Group。请用支持 App Group 的签名方式重新安装；通配符证书通常不满足要求。");
+    if (!wq_access_available()) return CCFail(@"当前安装既没有可用的 App Group，也没有可用的 Hotd0g 通道。请换用提供 App Group 的签名方式，或确认设备已登录 iCloud Drive 后重试。");
     CCAllowFullScan = allowFullScan;
     @synchronized (CCRoots) { [CCRoots removeAllObjects]; }
     NSString *remembered = [NSUserDefaults.standardUserDefaults stringForKey:@"CCContainer"];
@@ -1201,11 +1209,17 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
         if ([record isKindOfClass:NSDictionary.class] && [record[@"root"] isEqual:root] && CCRepairData(record)) copies++;
     }
     result[@"validRepairCopies"] = @(copies);
+    // Which channel actually carried this check, and — when the App Group is
+    // missing — whether the Hotd0g handshake answers at all. The probe is a
+    // real XPC round trip, so it runs only for the install that depends on it;
+    // this method already runs off the main thread.
+    result[@"accessChannel"] = [self accessChannel];
+    if (!wq_app_group().length) result[@"hotd0g"] = [self hotd0gProbe:NO];
     return result;
 }
 // Read only current mapped cache files; never perform a full container scan.
 + (NSArray<NSDictionary *> *)availableWallpaperFiles {
-    if (!wq_app_group().length) return nil;
+    if (!wq_access_available()) return nil;
     CCSetup();
     NSString *root = [NSUserDefaults.standardUserDefaults stringForKey:@"CCContainer"];
     if (!root.length || !CCRegisterRoot(root)) {
@@ -1291,7 +1305,7 @@ static NSArray<NSString *> *CCRecoveryCandidateNames(NSString *root, NSDictionar
     CCSetup();
     NSString *root = [NSUserDefaults.standardUserDefaults stringForKey:@"CCContainer"];
     if (!root.length) { result[@"status"] = @"no_target"; return result; }
-    if (!wq_app_group().length) {
+    if (!wq_access_available()) {
         result[@"status"] = @"backend_unavailable";
         return result;
     }

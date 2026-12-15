@@ -3,7 +3,7 @@ import Foundation
 /// Backend eligibility is separate from verified access to the wallpaper cache.
 enum CarPlayCompatibility {
     static let supportSummary = "支持 iOS 26.0–27.2.x 及 iOS 27.3 beta 1"
-    static let supportDetails = "支持范围内的版本均需要 App Group。iOS 27.3 仅支持 beta 1（24C5037i）。"
+    static let supportDetails = "有 App Group 时走 worse_query，否则自动尝试 Hotd0g 通道。iOS 27.3 仅支持 beta 1（24C5037i）。"
 
     static func supported(version: String, build: String) -> Bool {
         guard let parts = components(version) else { return false }
