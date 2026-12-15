@@ -217,9 +217,10 @@ final class WorkshopModel: ObservableObject {
         (selfCheckResult?["hotd0g"] as? [String: Any]) ?? channelProbe
     }
     // nil while nothing has reported yet, so the card can say 检测中 instead of
-    // guessing. A working worse_query needs no probe at all.
+    // guessing. A working worse_query needs no probe at all, and an install with
+    // no channel at all is a verdict, not something still being measured.
     var accessChannelUsable: Bool? {
-        guard supportsCarPlaySystem else { return false }
+        guard supportsCarPlaySystem, hasAccessBackend else { return false }
         if worseQueryAvailable { return true }
         guard let report = hotd0gReport else { return nil }
         return report["ok"] as? Bool
