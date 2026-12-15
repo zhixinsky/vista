@@ -34,6 +34,8 @@
 #import <sys/clonefile.h>
 #import <sys/stat.h>
 #import <sys/mount.h>
+#import <sys/sysctl.h>
+#import <ctype.h>
 #import <sys/xattr.h>
 #import <unistd.h>
 #import <xpc/xpc.h>
@@ -183,6 +185,29 @@ BOOL wq_system_areas_reachable(void)
     // parent only on iOS 27; on iOS 26 it reaches the individual app,
     // extension, daemon and app group containers.
     return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27;
+}
+
+BOOL wq_worse_query_supported(void)
+{
+    // The container-query route answers on iOS 26 and up to 27.3 beta 1. Later
+    // builds accept the query and never return a container, so asking would only
+    // pay for the Caches swap before falling back anyway. Beta builds carry a
+    // trailing letter in kern.osversion; finals do not. The system version cannot
+    // change under a running process, so the answer is decided once.
+    static BOOL supported;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
+        if (version.majorVersion < 26 || version.majorVersion > 27) return;
+        if (version.majorVersion == 26 || version.minorVersion < 3) { supported = YES; return; }
+        if (version.minorVersion > 3) return;
+        char build[64] = {0};
+        size_t size = sizeof(build);
+        if (sysctlbyname("kern.osversion", build, &size, NULL, 0) != 0) return;
+        size_t length = strlen(build);
+        supported = length > 0 && islower((unsigned char)build[length - 1]) != 0;
+    });
+    return supported;
 }
 
 static int64_t wq_query(NSString *target, BOOL altFlags)
@@ -468,7 +493,7 @@ BOOL wq_access_available(void)
     // "Can be attempted", not "the last attempt succeeded": a refusal only
     // stands the chain down for a retry window, and letting that flip this
     // answer would disable the very buttons a retry comes from.
-    return wq_app_group().length > 0 || wq_hotd0g_supported(NULL);
+    return (wq_app_group().length && wq_worse_query_supported()) || wq_hotd0g_supported(NULL);
 }
 
 NSDictionary<NSString *, id> *wq_hotd0g_signing(void)
@@ -512,11 +537,11 @@ BOOL wq_grant(NSString *path)
     struct stat st;
     if (lstat(key.fileSystemRepresentation, &st) != 0) {
         // A path that does not exist yet can only be reached through the
-        // chain, and only when there is no App Group to try instead: with a
-        // group the caller already holds the parent folder, so asking the XPC
+        // chain, and only when the App Group cannot carry it: with a working
+        // query the caller already holds the parent folder, so asking the XPC
         // service here would cost a round trip per created file.
         BOOL granted = NO;
-        if (!wq_app_group().length) {
+        if (!(wq_app_group().length && wq_worse_query_supported())) {
             int64_t hotd0g = -1;
             granted = wq_hotd0g_grant(key, &hotd0g);
             if (granted) {
@@ -532,9 +557,10 @@ BOOL wq_grant(NSString *path)
     // token can also be issued and consumed yet not open the target (seen on
     // 27.0.1 with an AltStore app group): check, and then try the other flags.
     // The set that works is remembered for the rest of the run.
-    // worse_query is an iOS 26/27 container-query technique: on 17.x/18.x the
-    // Hotd0g chain is the whole access path, so the query is not asked at all.
-    BOOL worseQueryPossible = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26;
+    // worse_query is an iOS 26 … 27.3 beta 1 container-query technique. Later
+    // builds, and 17.x/18.x, use the Hotd0g chain as the whole access path, so
+    // the query is not asked at all.
+    BOOL worseQueryPossible = wq_worse_query_supported();
     static int preferAlt = -1;
     BOOL altFirst = preferAlt >= 0 ? (BOOL)preferAlt : !wq_system_areas_reachable();
     int64_t handle = worseQueryPossible ? wq_query(key, altFirst) : -1;

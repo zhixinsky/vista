@@ -112,10 +112,11 @@ struct CarPlaySelfCheckView: View {
         return model.hasRequiredCacheColors ? summary : summary + "，请到车机上点击生成缓存"
     }
     private var ready: Bool { model.carPlayReady }
-    // Without an App Group the Hotd0g handshake decides this row; before the
-    // probe finishes it stays neutral instead of showing a stale verdict.
+    // When worse_query is gone — no App Group, or a system it no longer answers
+    // on — the Hotd0g handshake decides this row; before the probe finishes it
+    // stays neutral instead of showing a stale verdict.
     private var accessChannelGood: Bool? {
-        if model.hasAppGroup { return true }
+        if model.worseQueryAvailable { return true }
         guard checked, let probe = result["hotd0g"] as? [String: Any] else { return nil }
         return probe["ok"] as? Bool == true
     }
@@ -132,7 +133,7 @@ struct CarPlaySelfCheckView: View {
                         row("系统兼容性", detail: "iOS \(UIDevice.current.systemVersion)", good: supported)
                         row("App Group", detail: model.appGroupStatus, good: model.hasAppGroup)
                         row("写入通道", detail: model.accessChannelStatus, good: accessChannelGood)
-                        if !model.hasAppGroup {
+                        if !model.worseQueryAvailable {
                             row("签名匹配", detail: model.signingStatus, good: model.signingMatches,
                                 copy: model.signingMatches == true ? nil : model.signingSuggestedBundleID)
                         }

@@ -3,11 +3,14 @@
 NS_ASSUME_NONNULL_BEGIN
 @interface CCEngine : NSObject
 + (NSString *)appGroup;
-// YES when this install can write at all: an App Group for worse_query, or the
-// built-in Hotd0g (VoiceShortcuts) chain.
+// YES when this install can write at all: a working worse_query (App Group and
+// a system it still answers on), or the built-in Hotd0g chain.
 + (BOOL)accessAvailable;
 // Which channel is in use, for the self-check and diagnostics.
 + (NSString *)accessChannel;
+// Whether worse_query can answer on this system at all: published on iOS 26 and
+// gone after 27.3 beta 1. Later builds use Hotd0g even with an App Group.
++ (BOOL)worseQuerySupported;
 // Cached Hotd0g handshake report (ok, stage, detail, error, ms).
 + (NSDictionary *)hotd0gProbe:(BOOL)force;
 // How this build is signed (bundleIdentifier, applicationIdentifier,

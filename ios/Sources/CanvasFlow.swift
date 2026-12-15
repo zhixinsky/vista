@@ -1226,7 +1226,7 @@ private struct SupportedVersionsView: View {
         List {
             Section {
                 versionRow("iOS 17.0–18.7.x", note: "Hotd0g")
-                versionRow("iOS 26.0–27.2.x", note: "App Group 或 Hotd0g")
+                versionRow("iOS 26.0–27.2.x", note: "App Group（worse_query）或 Hotd0g")
                 versionRow("iOS 27.3 及以上", note: "Hotd0g（运行时探测）")
             } header: {
                 Text("支持范围")

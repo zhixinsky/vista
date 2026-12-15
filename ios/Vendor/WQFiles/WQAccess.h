@@ -263,9 +263,14 @@ NSString *wq_app_backup_root(void);
 BOOL wq_is_backup_storage_path(NSString *path);
 NSString *_Nullable wq_backup_original_path(NSString *backupPath);
 
-// Whether this install has any write channel at all: an App Group for
-// worse_query, or the built-in Hotd0g (VoiceShortcuts) chain.
+// Whether this install has any write channel at all: a working worse_query
+// (App Group plus a system it still answers on), or the built-in Hotd0g
+// (VoiceShortcuts) chain.
 BOOL wq_access_available(void);
+// Whether worse_query can answer on this system at all. It was published for
+// iOS 26 and stopped after 27.3 beta 1; later builds fall back to Hotd0g even
+// when the App Group got signed in.
+BOOL wq_worse_query_supported(void);
 // Handshake + one real grant report, cached briefly. Keys: ok, stage, detail,
 // error, ms. Blocks on the XPC round trips the first time; call off the main
 // thread.

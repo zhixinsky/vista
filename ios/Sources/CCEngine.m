@@ -272,9 +272,10 @@ static NSString *CCRootForPath(NSString *path);
 @implementation CCEngine
 + (NSString *)appGroup { CCSetup(); return wq_app_group() ?: @""; }
 + (BOOL)accessAvailable { CCSetup(); return wq_access_available(); }
++ (BOOL)worseQuerySupported { return wq_worse_query_supported(); }
 + (NSString *)accessChannel {
     CCSetup();
-    if (wq_app_group().length) return @"App Group + worse_query";
+    if (wq_app_group().length && wq_worse_query_supported()) return @"App Group + worse_query";
     if (wq_access_available()) return @"Hotd0g";
     return @"无可用通道";
 }
@@ -1210,16 +1211,18 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
         if ([record isKindOfClass:NSDictionary.class] && [record[@"root"] isEqual:root] && CCRepairData(record)) copies++;
     }
     result[@"validRepairCopies"] = @(copies);
-    // Which channel actually carried this check, and — when the App Group is
-    // missing — whether the Hotd0g handshake answers at all. The probe is a
-    // real XPC round trip, so it runs only for the install that depends on it;
-    // this method already runs off the main thread.
+    // Which channel actually carried this check, and — whenever that channel is
+    // Hotd0g — whether the handshake answers at all. An App Group alone is not
+    // enough: on systems past 27.3 beta 1 worse_query is dead, so those installs
+    // depend on the chain too. The probe is a real XPC round trip, so it runs
+    // only for the installs that need it; this method already runs off the main
+    // thread.
     result[@"accessChannel"] = [self accessChannel];
     // The bridge refuses nothing on its own, but the service compares signing
     // identities, so a re-signed build with a foreign App ID fails at connect.
     // Reading the signature costs nothing and makes that case self-evident.
     result[@"signing"] = [self signingInfo];
-    if (!wq_app_group().length) result[@"hotd0g"] = [self hotd0gProbe:NO];
+    if (!(wq_app_group().length && wq_worse_query_supported())) result[@"hotd0g"] = [self hotd0gProbe:NO];
     return result;
 }
 // Read only current mapped cache files; never perform a full container scan.

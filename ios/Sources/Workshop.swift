@@ -186,11 +186,16 @@ final class WorkshopModel: ObservableObject {
     var hasAppGroup: Bool {
         !group.isEmpty && FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil
     }
-    // Either channel is enough: worse_query through the App Group, or the
-    // built-in Hotd0g chain, which needs no App Group at all.
+    // Two channels only: worse_query (needs an App Group *and* a system it still
+    // answers on) and Hotd0g (needs neither). The App Group is a precondition of
+    // the first, not a channel of its own.
+    var worseQueryAvailable: Bool { hasAppGroup && CCEngine.worseQuerySupported() }
     var hasAccessBackend: Bool { supportsCarPlaySystem && CCEngine.accessAvailable() }
     var accessPreparationMessage: String {
         guard supportsCarPlaySystem else { return CarPlayCompatibility.supportSummary + "。" }
+        if hasAppGroup && !CCEngine.worseQuerySupported() {
+            return "App Group 已声明，但当前系统不再支持 worse_query；写入会走 Hotd0g，请确认设备已登录 iCloud Drive。"
+        }
         if hasAppGroup { return "App Group 已声明，但系统未返回对应容器，请检查签名配置。" }
         if CCEngine.accessAvailable() {
             return "当前安装没有 App Group，写入会走 Hotd0g 通道。这条通道依赖已公开的漏洞，系统更新后可能失效，以自检结论为准。"
@@ -198,7 +203,7 @@ final class WorkshopModel: ObservableObject {
         return "当前安装既没有可用的 App Group，也没有可用的 Hotd0g 通道。请换用提供 App Group 的签名方式，或确认设备已登录 iCloud Drive 后重试。"
     }
     var accessChannelStatus: String {
-        if hasAppGroup { return "App Group + worse_query" }
+        if worseQueryAvailable { return "App Group + worse_query" }
         guard let probe = hotd0gReport else { return CCEngine.accessChannel() }
         if probe["ok"] as? Bool == true { return "Hotd0g（握手可用）" }
         let stage = probe["stage"] as? String ?? ""
@@ -212,30 +217,32 @@ final class WorkshopModel: ObservableObject {
         (selfCheckResult?["hotd0g"] as? [String: Any]) ?? channelProbe
     }
     // nil while nothing has reported yet, so the card can say 检测中 instead of
-    // guessing. An App Group vote needs no probe at all.
+    // guessing. A working worse_query needs no probe at all.
     var accessChannelUsable: Bool? {
         guard supportsCarPlaySystem else { return false }
-        if hasAppGroup { return true }
+        if worseQueryAvailable { return true }
         guard let report = hotd0gReport else { return nil }
         return report["ok"] as? Bool
     }
-    var accessChannelName: String { hasAppGroup ? "App Group" : "Hotd0g" }
+    var accessChannelName: String { worseQueryAvailable ? "worse_query" : "Hotd0g" }
     var accessChannelDetail: String {
         guard supportsCarPlaySystem else { return CarPlayCompatibility.supportSummary + "。" }
-        if hasAppGroup { return "已声明 App Group，写入通过 worse_query 取得沙盒授权。" }
-        guard let report = hotd0gReport else { return "正在探测 Hotd0g 通道…" }
+        if worseQueryAvailable { return "已声明 App Group，写入通过 worse_query 取得沙盒授权。" }
+        let staleGroup = hasAppGroup ? "App Group 已声明，但当前系统不支持 worse_query；" : ""
+        guard let report = hotd0gReport else { return staleGroup + "正在探测 Hotd0g 通道…" }
         if report["ok"] as? Bool == true {
             let ms = (report["ms"] as? NSNumber)?.intValue ?? 0
-            return "Hotd0g 握手与容器授权均通过" + (ms > 0 ? "（\(ms) ms）" : "") + "，写入依赖系统 sandbox extension。"
+            return staleGroup + "Hotd0g 握手与容器授权均通过" + (ms > 0 ? "（\(ms) ms）" : "") + "，写入依赖系统 sandbox extension。"
         }
         let stage = report["stage"] as? String ?? ""
         let error = (report["error"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             ?? (report["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? ""
-        return "Hotd0g 探测未通过" + (stage.isEmpty ? "" : "（\(stage)）") + (error.isEmpty ? "。" : "：\(error)")
+        return staleGroup + "Hotd0g 探测未通过" + (stage.isEmpty ? "" : "（\(stage)）") + (error.isEmpty ? "。" : "：\(error)")
     }
     // One probe per activation is enough; the bridge caches its own verdict too.
+    // An App Group installs still need this probe when worse_query is gone.
     func probeAccessChannel() {
-        guard !channelProbeRunning, !selfChecking, !hasAppGroup else { return }
+        guard !channelProbeRunning, !selfChecking, !worseQueryAvailable else { return }
         if let channelProbedAt, Date().timeIntervalSince(channelProbedAt) < 60 { return }
         guard hasAccessBackend else { return }
         channelProbeRunning = true
@@ -297,7 +304,8 @@ final class WorkshopModel: ObservableObject {
     }
     var appGroupStatus: String {
         guard !group.isEmpty else { return "未声明" }
-        return hasAppGroup ? "已声明，系统已返回容器" : "已声明，系统未返回容器"
+        guard hasAppGroup else { return "已声明，系统未返回容器" }
+        return worseQueryAvailable ? "已声明，worse_query 可用" : "已声明，当前系统不再支持 worse_query"
     }
     var appVersion: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"

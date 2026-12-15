@@ -2,15 +2,16 @@ import Foundation
 
 /// Backend eligibility is separate from verified access to the wallpaper cache.
 ///
-/// Two channels cover two generation ranges:
+/// Two channels cover the whole range:
 ///  * iOS 17.0 – 18.x: only Hotd0g. worse_query does not exist there, so the
 ///    escape is the whole access path (and it needs iCloud Drive for its carrier).
-///  * iOS 26.0 and later: worse_query first (App Group), Hotd0g as the fallback.
-///    From 27.3 final the fallback is what carries the channel, and later
-///    releases are decided by the runtime probe instead of a version number.
+///  * iOS 26.0 – 27.2.x (and 27.3 beta 1): worse_query first, which additionally
+///    needs an App Group signed into the build; Hotd0g stays the fallback.
+///  * 27.3 final and later: worse_query no longer answers, so Hotd0g is the
+///    channel and the runtime probe decides instead of a version number.
 enum CarPlayCompatibility {
     static let supportSummary = "支持 iOS 17.0 及以上"
-    static let supportDetails = "iOS 17.0–18.x 通过 Hotd0g 通道写入；iOS 26.0 起有 App Group 时优先 worse_query，否则回退 Hotd0g。Hotd0g 不设版本上限，是否可用以自检的运行时探测为准。"
+    static let supportDetails = "iOS 17.0–18.x 通过 Hotd0g 通道写入；iOS 26.0–27.2.x（含 27.3 beta 1）在带 App Group 时优先 worse_query，其余情况与更晚版本都走 Hotd0g。Hotd0g 不设版本上限，是否可用以自检的运行时探测为准。"
 
     /// Lower bound 17.0 (the Hotd0g channel's published floor). No upper bound:
     /// every later release is decided by the runtime probe rather than by a
