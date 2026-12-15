@@ -281,5 +281,10 @@ NSDictionary<NSString *, id> *wq_hotd0g_probe(BOOL force);
 // Keys: bundleIdentifier, applicationIdentifier, teamIdentifier,
 // siriEntitlement, profilePresent, profileHasSiri, matchesBundle, summary.
 NSDictionary<NSString *, id> *wq_hotd0g_signing(void);
+// Why the last Hotd0g grant was refused, as "stage：message" — the stage names
+// the step that failed (carrier, forge, resolve, consume), which is what
+// separates a missing FileProvider carrier from a refused socket. Empty when the
+// last attempt succeeded.
+NSString *wq_hotd0g_last_failure(void);
 
 NS_ASSUME_NONNULL_END

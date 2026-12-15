@@ -128,6 +128,12 @@ struct CarPlaySelfCheckView: View {
                         row("系统兼容性", detail: "iOS \(UIDevice.current.systemVersion)", good: supported)
                         row("App Group", detail: model.appGroupStatus, good: model.worseQueryAvailable)
                         row("写入通道", detail: model.accessChannelStatus, good: accessChannelGood)
+                        if checked, let failure = model.hotd0gFailureDetail {
+                            // The stage names the step that refused: carrier means
+                            // the FileProvider bookmark is missing, resolve means
+                            // the daemon answered but handed back no scope.
+                            row("最近授权失败", detail: failure, good: false)
+                        }
                         if !model.worseQueryAvailable {
                             row("签名匹配", detail: model.signingStatus, good: model.signingMatches,
                                 copy: model.signingMatches == true ? nil : model.signingSuggestedBundleID)

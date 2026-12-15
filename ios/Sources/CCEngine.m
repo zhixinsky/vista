@@ -311,6 +311,7 @@ static NSString *CCRootForPath(NSString *path);
 }
 + (NSDictionary *)hotd0gProbe:(BOOL)force { CCSetup(); return wq_hotd0g_probe(force); }
 + (NSDictionary *)signingInfo { CCSetup(); return wq_hotd0g_signing(); }
++ (NSString *)hotd0gFailure { CCSetup(); return wq_hotd0g_last_failure(); }
 + (NSString *)logs { return wq_log_text(); }
 + (void)cancelScan {
     @synchronized (CCEngine.class) { [CCScan cancel]; }
@@ -1278,6 +1279,10 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
     // Reading the signature costs nothing and makes that case self-evident.
     result[@"signing"] = [self signingInfo];
     if (handshake) result[@"hotd0g"] = handshake;
+    // Read after discovery: the walk's own grants are the ones that fail when
+    // the container cannot be reached, and their stage is the explanation.
+    NSString *grantFailure = [self hotd0gFailure];
+    if (grantFailure.length) result[@"hotd0gFailure"] = grantFailure;
     return result;
 }
 // Read only current mapped cache files; never perform a full container scan.

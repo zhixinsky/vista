@@ -227,6 +227,14 @@ final class WorkshopModel: ObservableObject {
         guard let report = hotd0gReport else { return nil }
         return report["ok"] as? Bool
     }
+    // A refused path grant names the step that failed. The handshake verdict
+    // alone cannot separate a missing FileProvider carrier from a refused
+    // socket, so keep the last one where the self-check can show it.
+    var hotd0gFailureDetail: String? {
+        guard !worseQueryAvailable else { return nil }
+        let failure = selfCheckResult?["hotd0gFailure"] as? String ?? ""
+        return failure.isEmpty ? nil : failure
+    }
     var accessChannelName: String { worseQueryAvailable ? "worse_query" : "Hotd0g" }
     var accessChannelDetail: String {
         guard supportsCarPlaySystem else { return CarPlayCompatibility.supportSummary + "。" }
@@ -242,8 +250,9 @@ final class WorkshopModel: ObservableObject {
             // failure beside it, so the card must not read it as a fresh success.
             let note = (report["standby"] as? Bool) == true && !error.isEmpty
                 ? "；最近一次写入授权失败（\(error)），30 秒内不再重试" : ""
+            let refused = note.isEmpty ? hotd0gFailureDetail.map { "；最近一次授权失败（\($0)）" } ?? "" : ""
             return staleGroup + "Hotd0g 握手与容器授权均通过" + (ms > 0 ? "（\(ms) ms）" : "")
-                + "，写入依赖系统 sandbox extension" + note + "。"
+                + "，写入依赖系统 sandbox extension" + note + refused + "。"
         }
         return staleGroup + "Hotd0g 探测未通过" + (stage.isEmpty ? "" : "（\(stage)）") + (error.isEmpty ? "。" : "：\(error)")
     }

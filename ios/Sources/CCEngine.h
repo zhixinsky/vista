@@ -17,6 +17,10 @@ NS_ASSUME_NONNULL_BEGIN
 // matchesBundle, summary, …). A mismatch is why the service refuses a
 // re-signed build before any bookmark is sent.
 + (NSDictionary *)signingInfo;
+// Why the last Hotd0g grant was refused ("stage：message"), or an empty string.
+// The stage names the step that failed, which is what tells a missing carrier
+// apart from a refused socket.
++ (NSString *)hotd0gFailure;
 + (NSString *)logs;
 + (void)cancelScan;
 + (NSDictionary *)discover:(BOOL)allowFullScan;

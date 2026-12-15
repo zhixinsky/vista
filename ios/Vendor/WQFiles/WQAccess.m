@@ -508,6 +508,15 @@ NSDictionary<NSString *, id> *wq_hotd0g_signing(void)
 #endif
 }
 
+NSString *wq_hotd0g_last_failure(void)
+{
+    wq_hotd0g_setup();
+    [gHotd0gLock lock];
+    NSString *failure = [gHotd0gFailure copy];
+    [gHotd0gLock unlock];
+    return failure ?: @"";
+}
+
 BOOL wq_grant(NSString *path)
 {
     static dispatch_once_t once;
