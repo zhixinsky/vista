@@ -270,6 +270,21 @@ actor ServiceClient {
         return try JSONDecoder().decode(CompatibilityFeed.self, from: data)
     }
 
+    struct AppConfig: Decodable {
+        let supportQrUrl: String?
+    }
+
+    /// 后台可替换的赞赏码地址。取不到时返回 nil，界面继续用内置图片。
+    func appConfig() async -> AppConfig? {
+        guard ServiceGate.enabled else { return nil }
+        let request = URLRequest(url: Self.endpoint("v1/app-config"),
+                                 cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: 15)
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+        return try? JSONDecoder().decode(AppConfig.self, from: data)
+    }
+
     func fetchShares(sort: ShareSort = .likes) async -> [SharedWallpaper]? {
         guard ServiceGate.enabled else { return nil }
         var url = URLComponents(url: Self.endpoint("v1/shares"), resolvingAgainstBaseURL: false)!

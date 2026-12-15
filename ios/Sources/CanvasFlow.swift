@@ -1289,6 +1289,9 @@ private struct SupportedVersionsView: View {
 // 入口只写「支持」，不写打赏：愿意的人找得到，不想的人不会被打扰。
 struct SupportAuthorView: View {
     @State private var saveMessage: String?
+    @State private var remoteCode: UIImage?
+    // 后台没配图（或网络不可用）时用内置那张兜底。
+    private var code: UIImage? { remoteCode ?? UIImage(named: "SupportCode") }
 
     var body: some View {
         List {
@@ -1302,12 +1305,14 @@ struct SupportAuthorView: View {
                 .padding(.vertical, 4)
             }
             Section {
-                Image("SupportCode")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 320)
-                    .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                if let code {
+                    Image(uiImage: code)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 320)
+                        .frame(maxWidth: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                }
                 Button {
                     save()
                 } label: {
@@ -1327,6 +1332,7 @@ struct SupportAuthorView: View {
         }
         .navigationTitle("支持 CarVista")
         .navigationBarTitleDisplayMode(.inline)
+        .task { await loadRemoteCode() }
         .alert("保存到相册",
                isPresented: Binding(get: { saveMessage != nil },
                                     set: { if !$0 { saveMessage = nil } })) {
@@ -1336,8 +1342,24 @@ struct SupportAuthorView: View {
         }
     }
 
+    @MainActor
+    private func loadRemoteCode() async {
+        guard remoteCode == nil,
+              let path = await ServiceClient.shared.appConfig()?.supportQrUrl,
+              let url = Self.codeURL(path),
+              let (data, response) = try? await URLSession.shared.data(from: url),
+              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let image = UIImage(data: data) else { return }
+        remoteCode = image
+    }
+
+    private static func codeURL(_ path: String) -> URL? {
+        if let url = URL(string: path), url.scheme != nil { return ServiceClient.publicURL(url) }
+        return ServiceGate.join(path)
+    }
+
     private func save() {
-        guard let image = UIImage(named: "SupportCode") else {
+        guard let image = code else {
             saveMessage = "找不到二维码图片。"
             return
         }
