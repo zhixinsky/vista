@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import UIKit
+import Photos
 import PhotosUI
 import ImageIO
 import UniformTypeIdentifiers
@@ -1287,6 +1288,8 @@ private struct SupportedVersionsView: View {
 
 // 入口只写「支持」，不写打赏：愿意的人找得到，不想的人不会被打扰。
 struct SupportAuthorView: View {
+    @State private var saveMessage: String?
+
     var body: some View {
         List {
             Section {
@@ -1305,12 +1308,14 @@ struct SupportAuthorView: View {
                     .frame(maxWidth: 320)
                     .frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
-                    .contextMenu {
-                        Button {
-                            save()
-                        } label: { Label("保存到相册", systemImage: "square.and.arrow.down") }
-                    }
-                Text("微信扫一扫，或长按图片保存后用「扫一扫 → 相册」识别。")
+                Button {
+                    save()
+                } label: {
+                    Label("保存到相册", systemImage: "square.and.arrow.down")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                Text("保存后打开微信，用「扫一扫」右下角的「相册」选择这张图片即可识别。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -1322,10 +1327,34 @@ struct SupportAuthorView: View {
         }
         .navigationTitle("支持 CarVista")
         .navigationBarTitleDisplayMode(.inline)
+        .alert("保存到相册",
+               isPresented: Binding(get: { saveMessage != nil },
+                                    set: { if !$0 { saveMessage = nil } })) {
+            Button("好", role: .cancel) { saveMessage = nil }
+        } message: {
+            Text(saveMessage ?? "")
+        }
     }
 
     private func save() {
-        guard let image = UIImage(named: "SupportCode") else { return }
-        UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+        guard let image = UIImage(named: "SupportCode") else {
+            saveMessage = "找不到二维码图片。"
+            return
+        }
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized else {
+                DispatchQueue.main.async { saveMessage = "请先在系统设置中允许 CarVista 添加照片，再试一次。" }
+                return
+            }
+            PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            } completionHandler: { success, _ in
+                DispatchQueue.main.async {
+                    saveMessage = success
+                        ? "已保存。打开微信 →「扫一扫」→ 右下角「相册」，选中这张图片即可识别。"
+                        : "保存没有成功，请重试，或直接长按二维码保存。"
+                }
+            }
+        }
     }
 }
