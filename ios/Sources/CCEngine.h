@@ -10,6 +10,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString *)accessChannel;
 // Cached Hotd0g handshake report (ok, stage, detail, error, ms).
 + (NSDictionary *)hotd0gProbe:(BOOL)force;
+// How this build is signed (bundleIdentifier, applicationIdentifier,
+// matchesBundle, summary, …). A mismatch is why the service refuses a
+// re-signed build before any bookmark is sent.
++ (NSDictionary *)signingInfo;
 + (NSString *)logs;
 + (void)cancelScan;
 + (NSDictionary *)discover:(BOOL)allowFullScan;

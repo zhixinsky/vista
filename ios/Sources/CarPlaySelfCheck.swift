@@ -88,6 +88,9 @@ struct CarPlaySelfCheckView: View {
                         row("系统兼容性", detail: "iOS \(UIDevice.current.systemVersion)", good: supported)
                         row("App Group", detail: model.appGroupStatus, good: model.hasAppGroup)
                         row("写入通道", detail: model.accessChannelStatus, good: accessChannelGood)
+                        if !model.hasAppGroup {
+                            row("签名匹配", detail: model.signingStatus, good: model.signingMatches)
+                        }
                         row("实际访问权限", detail: checked ? readable ? "目标壁纸目录可列出" : "尚未确认可读取目标壁纸目录" : "等待检索", good: checked ? readable : nil)
                         row("CarPlay 容器", detail: checked ? model.root.isEmpty ? "未定位，请重新检测" : "已定位并确认身份" : "等待检索", good: checked ? !model.root.isEmpty : nil)
                         row("壁纸缓存", detail: cacheDetail,

@@ -270,5 +270,11 @@ BOOL wq_access_available(void);
 // error, ms. Blocks on the XPC round trips the first time; call off the main
 // thread.
 NSDictionary<NSString *, id> *wq_hotd0g_probe(BOOL force);
+// How this build was signed, as the bridge reads it. The decisive key is
+// matchesBundle: a re-signed build whose application-identifier points at a
+// different App ID is refused by the service before any bookmark is sent.
+// Keys: bundleIdentifier, applicationIdentifier, teamIdentifier,
+// siriEntitlement, profilePresent, profileHasSiri, matchesBundle, summary.
+NSDictionary<NSString *, id> *wq_hotd0g_signing(void);
 
 NS_ASSUME_NONNULL_END

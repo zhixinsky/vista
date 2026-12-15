@@ -471,6 +471,21 @@ BOOL wq_access_available(void)
     return wq_app_group().length > 0 || wq_hotd0g_supported(NULL);
 }
 
+NSDictionary<NSString *, id> *wq_hotd0g_signing(void)
+{
+#if WQ_HAS_HOTD0G
+    NSDictionary<NSString *, id> *info = hd_signing();
+    wq_log(@"signing: %@", info[@"summary"] ?: @"?");
+    return info;
+#else
+    return @{ @"bundleIdentifier": NSBundle.mainBundle.bundleIdentifier ?: @"",
+              @"applicationIdentifier": @"", @"teamIdentifier": @"",
+              @"siriEntitlement": @"unknown", @"profilePresent": @NO,
+              @"profileHasSiri": @NO, @"matchesBundle": @NO,
+              @"summary": @"这个构建没有包含 Hotd0g 桥接" };
+#endif
+}
+
 BOOL wq_grant(NSString *path)
 {
     static dispatch_once_t once;

@@ -205,6 +205,21 @@ final class WorkshopModel: ObservableObject {
             ?? (probe["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? ""
         return "Hotd0g 不可用" + (stage.isEmpty ? "" : "（\(stage)）") + (error.isEmpty ? "" : "：\(error)")
     }
+    // Hotd0g adds no entitlement of its own, but the voice service compares the
+    // caller's application-identifier with its bundle id. A re-signed build
+    // whose App ID points elsewhere is refused at connect, so show the pair.
+    var signingMatches: Bool? {
+        guard let signing = selfCheckResult?["signing"] as? [String: Any] else { return nil }
+        return (signing["matchesBundle"] as? NSNumber)?.boolValue
+    }
+    var signingStatus: String {
+        guard let signing = selfCheckResult?["signing"] as? [String: Any] else { return "等待检索" }
+        let bundle = signing["bundleIdentifier"] as? String ?? "-"
+        let appID = signing["applicationIdentifier"] as? String ?? ""
+        if appID.isEmpty { return "bundle=\(bundle) · 没有 application-identifier" }
+        let match = (signing["matchesBundle"] as? NSNumber)?.boolValue == true
+        return "bundle=\(bundle) · appid=\(appID) · " + (match ? "匹配" : "不匹配")
+    }
     let requiredCacheColors = 6
     var cacheColorCount: Int { Set(targets.filter(\.editable).compactMap(\.cacheColor)).count }
     var hasRequiredCacheColors: Bool { cacheColorCount >= requiredCacheColors }

@@ -279,6 +279,7 @@ static NSString *CCRootForPath(NSString *path);
     return @"无可用通道";
 }
 + (NSDictionary *)hotd0gProbe:(BOOL)force { CCSetup(); return wq_hotd0g_probe(force); }
++ (NSDictionary *)signingInfo { CCSetup(); return wq_hotd0g_signing(); }
 + (NSString *)logs { return wq_log_text(); }
 + (void)cancelScan {
     @synchronized (CCEngine.class) { [CCScan cancel]; }
@@ -1214,6 +1215,10 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
     // real XPC round trip, so it runs only for the install that depends on it;
     // this method already runs off the main thread.
     result[@"accessChannel"] = [self accessChannel];
+    // The bridge refuses nothing on its own, but the service compares signing
+    // identities, so a re-signed build with a foreign App ID fails at connect.
+    // Reading the signature costs nothing and makes that case self-evident.
+    result[@"signing"] = [self signingInfo];
     if (!wq_app_group().length) result[@"hotd0g"] = [self hotd0gProbe:NO];
     return result;
 }
