@@ -268,8 +268,8 @@ NSString *_Nullable wq_backup_original_path(NSString *backupPath);
 // (VoiceShortcuts) chain.
 BOOL wq_access_available(void);
 // Whether worse_query can answer on this system at all. It was published for
-// iOS 26 and stopped after 27.3 beta 1; later builds fall back to Hotd0g even
-// when the App Group got signed in.
+// iOS 26 and stopped at 27.2.x; later builds fall back to Hotd0g even when the
+// App Group got signed in.
 BOOL wq_worse_query_supported(void);
 // Handshake + one real grant report, cached briefly. Keys: ok, stage, detail,
 // error, ms. Blocks on the XPC round trips the first time; call off the main

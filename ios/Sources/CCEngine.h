@@ -9,7 +9,7 @@ NS_ASSUME_NONNULL_BEGIN
 // Which channel is in use, for the self-check and diagnostics.
 + (NSString *)accessChannel;
 // Whether worse_query can answer on this system at all: published on iOS 26 and
-// gone after 27.3 beta 1. Later builds use Hotd0g even with an App Group.
+// gone from 27.3. Later builds use Hotd0g even with an App Group.
 + (BOOL)worseQuerySupported;
 // Cached Hotd0g handshake report (ok, stage, detail, error, ms).
 + (NSDictionary *)hotd0gProbe:(BOOL)force;
