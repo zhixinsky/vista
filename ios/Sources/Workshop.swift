@@ -212,18 +212,17 @@ final class WorkshopModel: ObservableObject {
         guard let signing = selfCheckResult?["signing"] as? [String: Any] else { return nil }
         return (signing["matchesBundle"] as? NSNumber)?.boolValue
     }
-    // What a re-sign should carry: the team prefix this build was already signed
-    // with, plus this bundle id. Copying a wildcard that is already there would
-    // change nothing, so hand out the concrete value instead.
-    var signingCopyValue: String? {
+    // What a re-sign should put in its bundle-id field: the identifier part of the
+    // App ID this build was signed under. The signer expands it back into
+    // TEAMID.<value>, which is the whole point. A wildcard has no identifier part,
+    // so there is nothing worth handing out in that case.
+    var signingSuggestedBundleID: String? {
         guard let signing = selfCheckResult?["signing"] as? [String: Any] else { return nil }
-        let bundle = signing["bundleIdentifier"] as? String ?? ""
-        guard !bundle.isEmpty else { return nil }
-        let team = signing["teamIdentifier"] as? String ?? ""
-        if !team.isEmpty { return "\(team).\(bundle)" }
         let appID = signing["applicationIdentifier"] as? String ?? ""
         guard let dot = appID.firstIndex(of: ".") else { return nil }
-        return String(appID[..<dot]) + "." + bundle
+        let identifier = String(appID[appID.index(after: dot)...])
+        guard !identifier.isEmpty, !identifier.contains("*") else { return nil }
+        return identifier
     }
     var signingStatus: String {
         guard let signing = selfCheckResult?["signing"] as? [String: Any] else { return "等待检索" }
@@ -234,11 +233,13 @@ final class WorkshopModel: ObservableObject {
         }
         // A wildcard App ID or a stale entitlement still installs, so the badge
         // alone would look like a coin flip; name the value that makes it connect.
-        let head = appID.isEmpty ? "没有 application-identifier" : "appid=\(appID)"
-        guard let target = signingCopyValue else {
-            return "bundle=\(bundle) · \(head) · 请让签名工具按当前 bundle id 重写 application-identifier"
+        if appID.isEmpty {
+            return "bundle=\(bundle) · 没有 application-identifier · 重签时确认签名工具写入了 application-identifier"
         }
-        return "bundle=\(bundle) · \(head) · 应签为 \(target)，请让签名工具按它重写 application-identifier"
+        if let suggested = signingSuggestedBundleID {
+            return "bundle=\(bundle) · appid=\(appID) · 不匹配，重签时把 bundle id 改成 \(suggested)"
+        }
+        return "bundle=\(bundle) · appid=\(appID) · 不匹配，签名工具把通配 App ID 原样写入了，需要按 bundle id 重新生成"
     }
     let requiredCacheColors = 6
     var cacheColorCount: Int { Set(targets.filter(\.editable).compactMap(\.cacheColor)).count }
