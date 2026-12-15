@@ -38,11 +38,6 @@ struct CarPlayStatusCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "car.side.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(CanvasTheme.accent)
-                    .frame(width: 30, height: 30)
-                    .background(CanvasTheme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
                 Text("CarPlay 状态").font(.headline)
                 Spacer(minLength: 8)
                 HStack(spacing: 5) {
