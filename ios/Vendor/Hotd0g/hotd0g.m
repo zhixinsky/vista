@@ -1012,6 +1012,21 @@ static NSString *FPIDMake(NSString *blob, NSString *provider, NSString *domain, 
     return [NSString stringWithFormat:@"fp:/%@/%@/%@/%@", blob, provider, domain, item];
 }
 
+/// The blob of an `fp:/<blob>/<provider>/…` identifier.
+///
+/// The blob is base64 and may contain "/", so the provider's own "/com." prefix
+/// is what ends it. Splitting on "/" and taking the second component truncates
+/// a long blob, and a truncated blob is a bookmark the daemon will not resolve.
+static NSString *FPBlobFromIdentifier(NSString *identifier) {
+    if (![identifier hasPrefix:@"fp:/"] || identifier.length <= 4) return nil;
+    NSRange provider = [identifier rangeOfString:@"/com." options:0
+                                           range:NSMakeRange(4, identifier.length - 4)];
+    if (provider.location != NSNotFound && provider.location > 4)
+        return [identifier substringWithRange:NSMakeRange(4, provider.location - 4)];
+    NSArray<NSString *> *parts = [identifier componentsSeparatedByString:@"/"];
+    return parts.count >= 4 ? parts[1] : nil;
+}
+
 #pragma mark - the carrier bookmark
 
 /// A bookmark the app can build itself, whose FileProvider identifier supplies
@@ -1063,11 +1078,43 @@ static BOOL HDLoadCarrier(HDCarrier *outCarrier, NSString **outError) {
         return NO;
     }
 
-    // A bookmark of this app's own paths carries no FileProvider identifier, so
-    // it cannot supply the blob. The blob has to come from a bookmark of a file
-    // that really is managed by a FileProvider — iCloud Drive is the one every
-    // signed-in device has. Two steps, and the first is the interesting one: the
-    // app cannot read `Mobile Documents` yet, so it asks the daemon to resolve a
+    // The app's own Documents folder is listed under "On My iPhone" as soon as
+    // UIFileSharingEnabled is set, which makes it a LocalStorage FileProvider
+    // domain — so its bookmark already carries the identifier this carrier
+    // needs. That is the one source that needs no iCloud account and no picker:
+    // with it the first grant works on a fresh install, which is what the
+    // channel needs to be usable the moment the app opens.
+    NSString *ownDocuments = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    if (ownDocuments.length) {
+        NSString *ownError = nil;
+        NSData *ownBookmark = HDBookmarkFor(ownDocuments, &ownError);
+        NSData *ownRecord = ownBookmark.length ? BMRecordFor(ownBookmark, 0x2070, NULL) : nil;
+        NSString *ownIdentifier = ownRecord.length
+            ? [[NSString alloc] initWithData:ownRecord encoding:NSUTF8StringEncoding] : nil;
+        NSString *ownBlob = FPBlobFromIdentifier(ownIdentifier);
+        if (ownBlob.length) {
+            cachedBookmark = ownBookmark;
+            cachedBlob = ownBlob;
+            cachedDomain = @"";
+            failedAt = nil;
+            cachedError = nil;
+            L(@"载体就绪：本 App 的 Documents（blob %lu 字符）", (unsigned long)cachedBlob.length);
+            if (outCarrier) {
+                outCarrier->bookmark = cachedBookmark;
+                outCarrier->blob = cachedBlob;
+                outCarrier->domain = cachedDomain;
+            }
+            [lock unlock];
+            return YES;
+        }
+        L(@"Documents 书签没有 FileProvider 标识（%@）：%@", ownError ?: @"无错误",
+          ownIdentifier ?: @"没有记录");
+    }
+
+    // Without that folder the blob has to come from a bookmark of something a
+    // FileProvider really manages. iCloud Drive is the one most signed-in
+    // devices have. Two steps, and the first is the interesting one: the app
+    // cannot read `Mobile Documents` yet, so it asks the daemon to resolve a
     // bookmark of that directory and consumes the scope it hands back; only then
     // can it bookmark the CloudDocs root and read its 0x2070 record.
     NSString *root = @"/private/var/mobile/Library/Mobile Documents";
