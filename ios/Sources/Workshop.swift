@@ -205,7 +205,9 @@ final class WorkshopModel: ObservableObject {
     var accessChannelStatus: String {
         if worseQueryAvailable { return "App Group + worse_query" }
         guard let probe = hotd0gReport else { return CCEngine.accessChannel() }
-        if probe["ok"] as? Bool == true { return "Hotd0g（握手可用）" }
+        if probe["ok"] as? Bool == true {
+            return (probe["standby"] as? Bool) == true ? "Hotd0g（握手可用，最近一次写入失败）" : "Hotd0g（握手可用）"
+        }
         let stage = probe["stage"] as? String ?? ""
         let error = (probe["error"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             ?? (probe["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? ""
@@ -231,13 +233,18 @@ final class WorkshopModel: ObservableObject {
         if worseQueryAvailable { return "已声明 App Group，写入通过 worse_query 取得沙盒授权。" }
         let staleGroup = hasAppGroup ? "App Group 已声明，但当前系统不支持 worse_query；" : ""
         guard let report = hotd0gReport else { return staleGroup + "正在探测 Hotd0g 通道…" }
-        if report["ok"] as? Bool == true {
-            let ms = (report["ms"] as? NSNumber)?.intValue ?? 0
-            return staleGroup + "Hotd0g 握手与容器授权均通过" + (ms > 0 ? "（\(ms) ms）" : "") + "，写入依赖系统 sandbox extension。"
-        }
         let stage = report["stage"] as? String ?? ""
         let error = (report["error"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             ?? (report["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? ""
+        if report["ok"] as? Bool == true {
+            let ms = (report["ms"] as? NSNumber)?.intValue ?? 0
+            // Standing down keeps the last handshake verdict and carries the
+            // failure beside it, so the card must not read it as a fresh success.
+            let note = (report["standby"] as? Bool) == true && !error.isEmpty
+                ? "；最近一次写入授权失败（\(error)），30 秒内不再重试" : ""
+            return staleGroup + "Hotd0g 握手与容器授权均通过" + (ms > 0 ? "（\(ms) ms）" : "")
+                + "，写入依赖系统 sandbox extension" + note + "。"
+        }
         return staleGroup + "Hotd0g 探测未通过" + (stage.isEmpty ? "" : "（\(stage)）") + (error.isEmpty ? "。" : "：\(error)")
     }
     // One probe per activation is enough; the bridge caches its own verdict too.

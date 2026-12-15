@@ -1196,6 +1196,12 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
     for (NSUInteger i = 0; names.count > 20 && i < names.count - 20; i++) [fm removeItemAtPath:[directory stringByAppendingPathComponent:names[i]] error:nil];
 }
 + (NSDictionary *)selfCheck {
+    CCSetup();
+    // Probe before discovery, and force it: walking the candidate containers
+    // issues chain grants, and one refusal stands the channel down for 30 s. A
+    // probe placed after that walk reports the walk's damage, not the handshake.
+    NSDictionary *handshake = (wq_app_group().length && wq_worse_query_supported())
+        ? nil : [self hotd0gProbe:YES];
     NSDictionary *scan = [self discover:NO];
     NSString *root = scan[@"root"];
     NSMutableDictionary *result = [scan mutableCopy];
@@ -1211,18 +1217,12 @@ static void CCSaveWallpaperEvidence(NSDictionary *record) {
         if ([record isKindOfClass:NSDictionary.class] && [record[@"root"] isEqual:root] && CCRepairData(record)) copies++;
     }
     result[@"validRepairCopies"] = @(copies);
-    // Which channel actually carried this check, and — whenever that channel is
-    // Hotd0g — whether the handshake answers at all. An App Group alone is not
-    // enough: on systems past 27.3 beta 1 worse_query is dead, so those installs
-    // depend on the chain too. The probe is a real XPC round trip, so it runs
-    // only for the installs that need it; this method already runs off the main
-    // thread.
     result[@"accessChannel"] = [self accessChannel];
     // The bridge refuses nothing on its own, but the service compares signing
     // identities, so a re-signed build with a foreign App ID fails at connect.
     // Reading the signature costs nothing and makes that case self-evident.
     result[@"signing"] = [self signingInfo];
-    if (!(wq_app_group().length && wq_worse_query_supported())) result[@"hotd0g"] = [self hotd0gProbe:NO];
+    if (handshake) result[@"hotd0g"] = handshake;
     return result;
 }
 // Read only current mapped cache files; never perform a full container scan.

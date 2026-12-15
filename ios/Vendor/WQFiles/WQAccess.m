@@ -399,7 +399,13 @@ NSDictionary<NSString *, id> *wq_hotd0g_probe(BOOL force)
         && -[gHotd0gFailedAt timeIntervalSinceNow] < kHotd0gRetryWindow;
     [gHotd0gLock unlock];
     if (standDown && !force) {
-        NSDictionary *report = wq_hotd0g_report(NO, @"standby", gHotd0gFailure ?: @"上一次授权失败，稍后再试", 0);
+        // Standing down is not a verdict. Report the last real one and keep the
+        // refusal reason beside it, so a failed path grant cannot turn a working
+        // handshake into "unavailable" for whoever reads this next.
+        BOOL lastKnown = cached ? [cached[@"ok"] boolValue] : NO;
+        NSMutableDictionary *report = [wq_hotd0g_report(lastKnown, @"standby",
+            gHotd0gFailure ?: @"上一次授权失败，稍后再试", 0) mutableCopy];
+        report[@"standby"] = @YES;
         [probeLock unlock];
         return report;
     }
@@ -3711,14 +3717,6 @@ NSString *wq_container_label(NSString *dir)
         buf[len] = 0;
         return [NSString stringWithUTF8String:buf];
     }
-    // Reading the attribute can need a token on the container: ask, try again.
-    if (wq_grant(dir)) {
-        len = getxattr(dir.fileSystemRepresentation, "com.apple.containermanager.identifier", buf, sizeof(buf) - 1, 0, 0);
-        if (len > 0) {
-            buf[len] = 0;
-            return [NSString stringWithUTF8String:buf];
-        }
-    }
     // Prefer the container-manager query over the metadata plist: it needs no
     // file permission and can also label containers whose plist is root-only.
     NSArray<NSNumber *> *identity = nil;
@@ -3739,6 +3737,17 @@ NSString *wq_container_label(NSString *dir)
     } else {
         if (fromAPI.length) return fromAPI;
         if (queried.length) return queried;
+    }
+    // Asking the chain for a token costs one XPC round trip per container, so it
+    // comes after every source that needs no permission. A scan over candidate
+    // containers otherwise floods the daemon, gets the channel refused, and the
+    // containers it was meant to name are never identified.
+    if (wq_grant(dir)) {
+        len = getxattr(dir.fileSystemRepresentation, "com.apple.containermanager.identifier", buf, sizeof(buf) - 1, 0, 0);
+        if (len > 0) {
+            buf[len] = 0;
+            return [NSString stringWithUTF8String:buf];
+        }
     }
     // The LaunchServices database maps app and extension data containers to
     // bundle ids (set by the app; this file doesn't depend on that module).
