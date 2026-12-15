@@ -314,8 +314,9 @@ static void wq_hotd0g_setup(void)
     });
 }
 
-// The chain was published for iOS 15.0 and still resolved on iOS 27.3 final;
-// the app's own floor is higher, so only the lower bound is checked here.
+// The chain was published for iOS 17.0 and still resolved on iOS 27.3 final;
+// there is no ceiling, so only the lower bound is checked here and the runtime
+// grant decides everything above it.
 static BOOL wq_hotd0g_supported(NSString **reason)
 {
 #if WQ_HAS_HOTD0G
@@ -516,9 +517,12 @@ BOOL wq_grant(NSString *path)
     // token can also be issued and consumed yet not open the target (seen on
     // 27.0.1 with an AltStore app group): check, and then try the other flags.
     // The set that works is remembered for the rest of the run.
+    // worse_query is an iOS 26/27 container-query technique: on 17.x/18.x the
+    // Hotd0g chain is the whole access path, so the query is not asked at all.
+    BOOL worseQueryPossible = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26;
     static int preferAlt = -1;
     BOOL altFirst = preferAlt >= 0 ? (BOOL)preferAlt : !wq_system_areas_reachable();
-    int64_t handle = wq_query(key, altFirst);
+    int64_t handle = worseQueryPossible ? wq_query(key, altFirst) : -1;
     BOOL usedAlt = altFirst;
     if (handle >= 0 && !wq_grant_opens(key)) {
         static BOOL logged;
@@ -530,7 +534,7 @@ BOOL wq_grant(NSString *path)
         wq_release_handle(handle);
         handle = -8;
     }
-    if (handle < 0 && handle != -1 && handle != -2) {
+    if (worseQueryPossible && handle < 0 && handle != -1 && handle != -2) {
         int64_t alt = wq_query(key, !altFirst);
         if (alt >= 0 && !wq_grant_opens(key)) {
             wq_release_handle(alt);

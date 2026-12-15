@@ -2,7 +2,7 @@ name: CarVista
 options:
   bundleIdPrefix: local.carvista
   deploymentTarget:
-    iOS: '26.0'
+    iOS: '17.0'
 targets:
   CarVista:
     type: application

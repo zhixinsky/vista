@@ -1,27 +1,35 @@
 import Foundation
 
 /// Backend eligibility is separate from verified access to the wallpaper cache.
+///
+/// Two channels cover two generation ranges:
+///  * iOS 17.0 – 18.x: only Hotd0g. worse_query does not exist there, so the
+///    escape is the whole access path (and it needs iCloud Drive for its carrier).
+///  * iOS 26.0 and later: worse_query first (App Group), Hotd0g as the fallback.
+///    From 27.3 final the fallback is what carries the channel, and later
+///    releases are decided by the runtime probe instead of a version number.
 enum CarPlayCompatibility {
-    static let supportSummary = "支持 iOS 26.0 及以上"
-    static let supportDetails = "有 App Group 时走 worse_query，否则自动尝试 Hotd0g 通道。Hotd0g 不设版本上限（27.3 正式版及之后的更新仍在用），这条通道是否可用以自检的运行时探测为准。"
+    static let supportSummary = "支持 iOS 17.0 及以上"
+    static let supportDetails = "iOS 17.0–18.x 通过 Hotd0g 通道写入；iOS 26.0 起有 App Group 时优先 worse_query，否则回退 Hotd0g。Hotd0g 不设版本上限，是否可用以自检的运行时探测为准。"
 
-    /// No upper bound: the published chain runs from iOS 17.0 and still resolved
-    /// on 27.3 final, and every later release is decided by the runtime probe
-    /// rather than by a version number. Only the app's own floor (26.0) and a
-    /// well-formed version string are checked here.
+    /// Lower bound 17.0 (the Hotd0g channel's published floor). No upper bound:
+    /// every later release is decided by the runtime probe rather than by a
+    /// version number. iOS 19–25 were never released and are refused.
     static func supported(version: String, build: String) -> Bool {
         guard let parts = components(version) else { return false }
-        return parts[0] >= 26
+        let major = parts[0]
+        return major == 17 || major == 18 || major >= 26
     }
 
     // Historic success records no longer need the build number: the supported
-    // range has no upper bound, so any record at or above the floor is shown.
+    // range has no upper bound, so every supported generation is shown.
     static func canDisplaySuccessRecord(_ label: String) -> Bool {
         let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
         let version = trimmed.lowercased().hasPrefix("ios ") ? trimmed.dropFirst(4) : trimmed[...]
         guard let number = version.split(whereSeparator: \.isWhitespace).first,
               let parts = components(String(number)) else { return false }
-        return parts[0] >= 26
+        let major = parts[0]
+        return major == 17 || major == 18 || major >= 26
     }
 
     private static func components(_ version: String) -> [Int]? {

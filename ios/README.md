@@ -23,7 +23,7 @@
 - 未连接车机也能选图、预览并制作本地 CPBitmap，自动生成深色与浅色版本。
 - 深浅色文件在历史中合并展示；支持详情预览、分享、重命名、删除单条与清空本地记录。
 - 照片和调整草稿自动保留，移除照片不会删除历史或恢复备份。
-- iOS 26.0 及以上：有 App Group 时通过 WQFiles / worse_query 访问壁纸缓存；没有 App Group 或 worse_query 不可用的版本（27.3 正式版及之后的更新）自动回退到 Hotd0g 通道（见 `Vendor/Hotd0g`）。Hotd0g 不设版本上限，是否可用以自检的运行时探测为准。
+- iOS 17.0 及以上：iOS 17/18 通过 Hotd0g 通道（VoiceShortcuts 越权，无需配对或隧道，设备需已登录 iCloud Drive）访问壁纸缓存；iOS 26 起有 App Group 时优先用 WQFiles / worse_query，没有 App Group 或 worse_query 不可用的版本（27.3 正式版及之后的更新）自动回退到 Hotd0g（见 `Vendor/Hotd0g`）。Hotd0g 不设版本上限，是否可用以自检的运行时探测为准。
 - 仅识别 `com.apple.CarPlayWallpaper`，在其 Library/Caches 下发现实际 CPBitmap，不写死颜色或 `-14` 后缀。
 - 读取目标尺寸、深浅色分类；解码失败或尺寸异常时禁止替换。
 - 相册选图、拖动定位与缩放预览；生成并回读验证 CPBitmap。
