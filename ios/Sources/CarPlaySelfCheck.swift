@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 
 struct CarPlayStatusCard: View {
@@ -54,6 +55,7 @@ struct CarPlaySelfCheckView: View {
     @EnvironmentObject private var model: WorkshopModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var copiedSigning = false
     private let cyan = CanvasTheme.accent
     private var supported: Bool { model.supportsCarPlaySystem }
     private var result: [String: Any] { model.selfCheckResult ?? [:] }
@@ -89,7 +91,8 @@ struct CarPlaySelfCheckView: View {
                         row("App Group", detail: model.appGroupStatus, good: model.hasAppGroup)
                         row("写入通道", detail: model.accessChannelStatus, good: accessChannelGood)
                         if !model.hasAppGroup {
-                            row("签名匹配", detail: model.signingStatus, good: model.signingMatches)
+                            row("签名匹配", detail: model.signingStatus, good: model.signingMatches,
+                                copy: model.signingMatches == true ? nil : model.signingCopyValue)
                         }
                         row("实际访问权限", detail: checked ? readable ? "目标壁纸目录可列出" : "尚未确认可读取目标壁纸目录" : "等待检索", good: checked ? readable : nil)
                         row("CarPlay 容器", detail: checked ? model.root.isEmpty ? "未定位，请重新检测" : "已定位并确认身份" : "等待检索", good: checked ? !model.root.isEmpty : nil)
@@ -128,14 +131,25 @@ struct CarPlaySelfCheckView: View {
     private var deviceDescription: String {
         IPhoneModelNames.byIdentifier[ServiceClient.machine] ?? UIDevice.current.model
     }
-    private func start() { model.runSelfCheck() }
-    private func row(_ title: String, detail: String, good: Bool?) -> some View {
+    private func start() { copiedSigning = false; model.runSelfCheck() }
+    private func row(_ title: String, detail: String, good: Bool?, copy: String? = nil) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.subheadline.weight(.semibold))
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
+            if let copy = copy {
+                Button {
+                    UIPasteboard.general.string = copy
+                    copiedSigning = true
+                } label: {
+                    Label(copiedSigning ? "已复制" : "复制", systemImage: copiedSigning ? "checkmark" : "doc.on.doc")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("复制 App ID \(copy)")
+            }
             Image(systemName: good == true ? "checkmark.circle.fill" : good == false ? "exclamationmark.circle.fill" : "circle.dotted")
                 .foregroundStyle(good == true ? Color.green : good == false ? Color.orange : cyan)
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
