@@ -3709,6 +3709,12 @@ void wq_set_container_label_resolver(NSString *(*resolver)(NSString *path))
     gContainerLabelResolver = resolver;
 }
 
+// Bounded on purpose: the chain charges one XPC round trip per container and
+// starts refusing after enough of them, which then leaves every later container
+// unnamed. A parent extension normally makes this unnecessary; the cap is the
+// backstop for when it does not apply.
+static atomic_int gLabelGrantAttempts;
+
 NSString *wq_container_label(NSString *dir)
 {
     char buf[512];
@@ -3742,11 +3748,14 @@ NSString *wq_container_label(NSString *dir)
     // comes after every source that needs no permission. A scan over candidate
     // containers otherwise floods the daemon, gets the channel refused, and the
     // containers it was meant to name are never identified.
-    if (wq_grant(dir)) {
-        len = getxattr(dir.fileSystemRepresentation, "com.apple.containermanager.identifier", buf, sizeof(buf) - 1, 0, 0);
-        if (len > 0) {
-            buf[len] = 0;
-            return [NSString stringWithUTF8String:buf];
+    if (atomic_load(&gLabelGrantAttempts) < 24) {
+        atomic_fetch_add(&gLabelGrantAttempts, 1);
+        if (wq_grant(dir)) {
+            len = getxattr(dir.fileSystemRepresentation, "com.apple.containermanager.identifier", buf, sizeof(buf) - 1, 0, 0);
+            if (len > 0) {
+                buf[len] = 0;
+                return [NSString stringWithUTF8String:buf];
+            }
         }
     }
     // The LaunchServices database maps app and extension data containers to

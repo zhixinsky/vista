@@ -310,6 +310,12 @@ static NSString *CCRootForPath(NSString *path);
     }
     NSMutableArray<NSString *> *candidates = [NSMutableArray new];
     wq_display_names_reset_miss();
+    // One extension on the parent covers every child read below — xattr, stat and
+    // list — so naming the containers costs a single chain round trip. Asking per
+    // container instead floods siriactionsd, gets the channel refused, and leaves
+    // every candidate unnamed. Only needed when worse_query cannot carry it.
+    BOOL parentGrant = NO;
+    if (!(wq_app_group().length && wq_worse_query_supported())) parentGrant = wq_grant(CCParent);
     NSArray *paths = wq_ls_container_paths(nil);
     for (NSString *path in paths) {
         if (![wq_bundle_id_for_container(path) isEqualToString:CCIdentifier] || !CCRegisterRoot(path)) continue;
@@ -320,6 +326,8 @@ static NSString *CCRootForPath(NSString *path);
     }
     if (!candidates.count && !CCRoots.count) {
         NSArray *containers = wq_enumerate(CCParent, 0, scan, nil);
+        wq_log(@"scan: %lu containers under the parent (parent grant %@)",
+               (unsigned long)containers.count, parentGrant ? @"ok" : @"no");
         wq_load_display_names();
         for (NSString *path in containers) {
             if (scan.isCancelled) break;
