@@ -218,7 +218,10 @@ final class WorkshopModel: ObservableObject {
         let appID = signing["applicationIdentifier"] as? String ?? ""
         if appID.isEmpty { return "bundle=\(bundle) · 没有 application-identifier" }
         let match = (signing["matchesBundle"] as? NSNumber)?.boolValue == true
-        return "bundle=\(bundle) · appid=\(appID) · " + (match ? "匹配" : "不匹配")
+        if match { return "bundle=\(bundle) · appid=\(appID) · 匹配" }
+        // A wildcard App ID or a stale entitlement still installs, so the badge
+        // alone would look like a coin flip; name the fix that makes it connect.
+        return "bundle=\(bundle) · appid=\(appID) · 不匹配，请让签名工具将 bundle id 改成证书 App ID，或按 bundle id 重写 application-identifier"
     }
     let requiredCacheColors = 6
     var cacheColorCount: Int { Set(targets.filter(\.editable).compactMap(\.cacheColor)).count }
