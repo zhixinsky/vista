@@ -120,6 +120,9 @@ final class WorkshopModel: ObservableObject {
     @Published var selfChecking = false
     @Published private(set) var homeCacheSummary: CarPlayCacheSummary?
     @Published private(set) var homeCacheCheckFinished = false
+    @Published private(set) var channelProbe: [String: Any]?
+    @Published private(set) var channelProbeRunning = false
+    private var channelProbedAt: Date?
     private var homeCacheCheckQueued = false
 
     func runSelfCheck() {
@@ -196,14 +199,54 @@ final class WorkshopModel: ObservableObject {
     }
     var accessChannelStatus: String {
         if hasAppGroup { return "App Group + worse_query" }
-        guard let probe = selfCheckResult?["hotd0g"] as? [String: Any] else {
-            return CCEngine.accessChannel()
-        }
+        guard let probe = hotd0gReport else { return CCEngine.accessChannel() }
         if probe["ok"] as? Bool == true { return "Hotd0g（握手可用）" }
         let stage = probe["stage"] as? String ?? ""
         let error = (probe["error"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             ?? (probe["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? ""
         return "Hotd0g 不可用" + (stage.isEmpty ? "" : "（\(stage)）") + (error.isEmpty ? "" : "：\(error)")
+    }
+    // The home card answers "can this install write at all" before the user opens
+    // the self-check, so it reads the newest probe it can find.
+    private var hotd0gReport: [String: Any]? {
+        (selfCheckResult?["hotd0g"] as? [String: Any]) ?? channelProbe
+    }
+    // nil while nothing has reported yet, so the card can say 检测中 instead of
+    // guessing. An App Group vote needs no probe at all.
+    var accessChannelUsable: Bool? {
+        guard supportsCarPlaySystem else { return false }
+        if hasAppGroup { return true }
+        guard let report = hotd0gReport else { return nil }
+        return report["ok"] as? Bool
+    }
+    var accessChannelName: String { hasAppGroup ? "App Group" : "Hotd0g" }
+    var accessChannelDetail: String {
+        guard supportsCarPlaySystem else { return CarPlayCompatibility.supportSummary + "。" }
+        if hasAppGroup { return "已声明 App Group，写入通过 worse_query 取得沙盒授权。" }
+        guard let report = hotd0gReport else { return "正在探测 Hotd0g 通道…" }
+        if report["ok"] as? Bool == true {
+            let ms = (report["ms"] as? NSNumber)?.intValue ?? 0
+            return "Hotd0g 握手与容器授权均通过" + (ms > 0 ? "（\(ms) ms）" : "") + "，写入依赖系统 sandbox extension。"
+        }
+        let stage = report["stage"] as? String ?? ""
+        let error = (report["error"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            ?? (report["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? ""
+        return "Hotd0g 探测未通过" + (stage.isEmpty ? "" : "（\(stage)）") + (error.isEmpty ? "。" : "：\(error)")
+    }
+    // One probe per activation is enough; the bridge caches its own verdict too.
+    func probeAccessChannel() {
+        guard !channelProbeRunning, !selfChecking, !hasAppGroup else { return }
+        if let channelProbedAt, Date().timeIntervalSince(channelProbedAt) < 60 { return }
+        guard hasAccessBackend else { return }
+        channelProbeRunning = true
+        queue.async {
+            let report = CCEngine.hotd0gProbe(false) as? [String: Any] ?? [:]
+            DispatchQueue.main.async {
+                self.channelProbe = report
+                self.channelProbedAt = Date()
+                self.channelProbeRunning = false
+            }
+        }
     }
     // Hotd0g adds no entitlement of its own, but the voice service compares the
     // caller's application-identifier with its bundle id. A re-signed build
@@ -291,6 +334,7 @@ final class WorkshopModel: ObservableObject {
     private var lastCacheMaintenance: Date?
 
     func refreshHomeCarPlayStatus() {
+        probeAccessChannel()
         guard lastSelfCheckDate != nil, !homeCacheCheckQueued else { return }
         guard hasAccessBackend else {
             homeCacheSummary = nil

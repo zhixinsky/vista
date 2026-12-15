@@ -5,49 +5,91 @@ import UIKit
 struct CarPlayStatusCard: View {
     @EnvironmentObject private var model: WorkshopModel
     @State private var showCheck = false
-    private var ready: Bool { !model.selfChecking && (model.homeCacheSummary?.wallpaperCount ?? 0) > 0 }
-    private var status: String {
-        if model.selfChecking { return "正在检测" }
-        if ready { return "已准备好" }
-        if model.lastSelfCheckDate == nil { return "等待自检" }
-        return model.homeCacheCheckFinished ? "需要处理" : "正在检索"
+    // nil means "no verdict yet": either a probe is running or none has finished,
+    // and guessing here would be worse than saying 检测中.
+    private var verdict: Bool? {
+        if model.selfChecking || model.channelProbeRunning { return nil }
+        return model.accessChannelUsable
     }
-    private var detail: String {
-        if model.selfChecking { return "正在检查车机壁纸环境…" }
-        guard model.lastSelfCheckDate != nil else { return "请检查车机壁纸环境。" }
-        guard model.hasAccessBackend else { return model.accessPreparationMessage }
+    private var verdictText: String {
+        guard let verdict else { return "检测中" }
+        return verdict ? "可用" : "不可用"
+    }
+    private var verdictColor: Color {
+        guard let verdict else { return CanvasTheme.accent }
+        return verdict ? .green : .orange
+    }
+    private var cacheValue: String {
+        if model.selfChecking || !model.homeCacheCheckFinished { return "检索中" }
+        guard let summary = model.homeCacheSummary, summary.wallpaperCount > 0 else { return "未检索到" }
+        return "\(summary.wallpaperCount) 张 · \(summary.colorCount) 种颜色"
+    }
+    private var cacheDetail: String {
         let setup = "请在车机的「设置 → 壁纸」中切换内置壁纸，生成至少 \(model.requiredCacheColors) 种颜色的缓存。"
-        if let summary = model.homeCacheSummary, ready {
-            let available = "已检索到 \(summary.wallpaperCount) 张壁纸（\(summary.colorCount) 种颜色），可以应用。"
-            return summary.colorCount < model.requiredCacheColors ? available + setup : available
+        if model.selfChecking { return "正在检查车机壁纸环境…" }
+        guard model.hasAccessBackend else { return model.accessPreparationMessage }
+        if model.lastSelfCheckDate == nil { return setup }
+        if let summary = model.homeCacheSummary, summary.wallpaperCount > 0 {
+            return summary.colorCount < model.requiredCacheColors ? "颜色还不够，" + setup : "可以选用照片替换这些颜色。"
         }
-        guard model.homeCacheCheckFinished else { return "正在检索 CarPlay 壁纸…" }
-        if model.homeCacheSummary != nil { return "暂未检索到可用壁纸。" + setup }
-        return "暂时无法读取壁纸缓存。请在车机上设置壁纸后返回，或打开自检查看原因。"
+        if !model.homeCacheCheckFinished { return "正在检索 CarPlay 壁纸…" }
+        return "暂未检索到可用壁纸。" + setup
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("CarPlay").font(.headline)
-                Spacer()
-                Label(status, systemImage: ready ? "checkmark.circle.fill" : "circle.dotted")
-                    .font(.caption.weight(.semibold)).foregroundStyle(ready ? .green : CanvasTheme.accent)
-                    .accessibilityIdentifier("carplay.homeStatus")
-            }
-            Text(detail)
-                .font(.subheadline).foregroundStyle(.secondary)
-            HStack {
-                Button { showCheck = true } label: { Label("CarPlay 自检", systemImage: "waveform.path.ecg") }
-                    .buttonStyle(.borderedProminent)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "car.side.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(CanvasTheme.accent)
+                    .frame(width: 30, height: 30)
+                    .background(CanvasTheme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                Text("CarPlay 状态").font(.headline)
                 Spacer(minLength: 8)
-                WallpaperRefreshButton()
-                    .buttonStyle(.bordered)
-            }.font(.subheadline)
+                HStack(spacing: 5) {
+                    Circle().fill(verdictColor).frame(width: 7, height: 7)
+                    Text(verdictText).font(.caption.weight(.semibold)).foregroundStyle(verdictColor)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(verdictColor.opacity(0.12), in: Capsule())
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("carplay.homeStatus")
+            }.padding(.bottom, 4)
+            statusRow(icon: "point.3.filled.connected.trianglepath.dotted", title: "访问通道",
+                      value: model.accessChannelName, detail: model.accessChannelDetail,
+                      tint: model.accessChannelUsable == false ? .orange : CanvasTheme.accent)
+            Divider().padding(.leading, 42)
+            statusRow(icon: "photo.on.rectangle.angled", title: "壁纸缓存", value: cacheValue,
+                      detail: cacheDetail,
+                      tint: (model.homeCacheSummary?.wallpaperCount ?? 0) > 0 ? .green : .orange)
+            HStack(spacing: 10) {
+                Button { showCheck = true } label: {
+                    Label("CarPlay 自检", systemImage: "waveform.path.ecg").frame(maxWidth: .infinity)
+                }.buttonStyle(.borderedProminent)
+                WallpaperRefreshButton().buttonStyle(.bordered)
+            }.font(.subheadline).padding(.top, 14)
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
             .fullScreenCover(isPresented: $showCheck, onDismiss: model.refreshHomeCarPlayStatus) {
                 CarPlaySelfCheckView()
             }
+            .task { model.probeAccessChannel() }
+    }
+    private func statusRow(icon: String, title: String, value: String, detail: String, tint: Color) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(tint)
+                .frame(width: 30, height: 30)
+                .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(title).font(.subheadline.weight(.semibold))
+                    Text(value).font(.caption.weight(.medium)).foregroundStyle(tint)
+                }
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }.padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
