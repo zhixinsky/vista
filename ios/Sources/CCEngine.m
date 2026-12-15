@@ -43,11 +43,41 @@ static void CCSetup(void) {
         wq_set_full_scan_ui(CCConfirm, CCProgress);
     });
 }
+static NSString *CCWallpaperDirectory(NSString *root);
+static BOOL CCNoteConfirms(NSString *root);
+// The deepest cache folder is only ever created inside the CarPlay wallpaper
+// container, so holding it identifies the container by its contents. iOS drops
+// that folder now and then, which is exactly why the remembered path and the
+// note matter: they survive a cleared cache and let the folder be rebuilt.
+static BOOL CCShapeConfirms(NSString *path) {
+    struct stat st;
+    NSString *dir = CCWallpaperDirectory(path);
+    // Plain lstat on purpose: proving the shape must never cost a chain round
+    // trip. Sweeping a few hundred candidate containers with wq_stat would ask
+    // for an extension per container and exhaust the grant cache.
+    return lstat(dir.fileSystemRepresentation, &st) == 0 && S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode);
+}
+// A container verified earlier is still ours when its identifier can no longer be
+// read: 27.3 has no query channel, and reading the xattr needs an extension that
+// may not be available. A label that reads and disagrees is different — that
+// container belongs to someone else, whatever the defaults say.
+static BOOL CCRootTrusted(NSString *path) {
+    NSString *p = CCCanonical(path);
+    // Only the CarPlay container holds that cache folder, so its presence is
+    // proof enough and costs one stat instead of a label round trip.
+    if (CCShapeConfirms(p)) return YES;
+    NSString *label = wq_container_label(p);
+    if (label.length) return [label isEqualToString:CCIdentifier];
+    NSString *remembered = [NSUserDefaults.standardUserDefaults stringForKey:@"CCContainer"];
+    if (remembered.length && [CCCanonical(remembered) isEqualToString:p]) return YES;
+    if (CCNoteConfirms(p)) return YES;
+    return NO;
+}
 static BOOL CCRegisterRoot(NSString *path) {
     NSString *p = CCCanonical(path);
     if (![p.stringByDeletingLastPathComponent isEqualToString:CCParent]) return NO;
     if (![[NSUUID alloc] initWithUUIDString:p.lastPathComponent]) return NO;
-    if (![wq_container_label(p) isEqualToString:CCIdentifier]) return NO;
+    if (!CCRootTrusted(p)) return NO;
     @synchronized (CCRoots) { [CCRoots addObject:p]; }
     return YES;
 }
@@ -100,7 +130,7 @@ static BOOL CCCreateWallpaperDestination(NSString *path) {
     NSArray *roots;
     @synchronized (CCRoots) { roots = CCRoots.allObjects; }
     for (NSString *root in roots) {
-        if (![p.stringByDeletingLastPathComponent isEqualToString:CCWallpaperDirectory(root)] || ![wq_container_label(root) isEqualToString:CCIdentifier]) continue;
+        if (![p.stringByDeletingLastPathComponent isEqualToString:CCWallpaperDirectory(root)] || !CCRootTrusted(root)) continue;
         NSString *cursor = p.stringByDeletingLastPathComponent;
         while ([cursor hasPrefix:[root stringByAppendingString:@"/"]] || [cursor isEqualToString:CCCanonical(root)]) {
             struct stat st;
@@ -118,7 +148,7 @@ static BOOL CCAllowed(NSString *path) {
     @synchronized (CCRoots) { roots = CCRoots.allObjects; }
     for (NSString *root in roots) {
         // Recheck identity on every mutation; never accept an arbitrary path.
-        if (![p.stringByDeletingLastPathComponent isEqualToString:CCWallpaperDirectory(root)] || ![wq_container_label(root) isEqualToString:CCIdentifier]) continue;
+        if (![p.stringByDeletingLastPathComponent isEqualToString:CCWallpaperDirectory(root)] || !CCRootTrusted(root)) continue;
         NSString *cursor = p;
         while ([cursor hasPrefix:[root stringByAppendingString:@"/"]]) {
             struct stat st;
@@ -325,20 +355,37 @@ static NSString *CCRootForPath(NSString *path);
         else [candidates addObject:canonical];
     }
     if (!candidates.count && !CCRoots.count) {
-        NSArray *containers = wq_enumerate(CCParent, 0, scan, nil);
-        wq_log(@"scan: %lu containers under the parent (parent grant %@)",
-               (unsigned long)containers.count, parentGrant ? @"ok" : @"no");
+        NSArray *names = wq_list(CCParent, NULL);
+        wq_log(@"scan: %@ listed %lu children (parent grant %@)", CCParent,
+               (unsigned long)names.count, parentGrant ? @"ok" : @"no");
+        NSArray *containers = nil;
+        if (names) {
+            // wq_list answers with names; the walk below wants paths.
+            NSMutableArray *joined = [NSMutableArray new];
+            for (NSString *name in names) [joined addObject:[CCParent stringByAppendingPathComponent:name]];
+            containers = joined;
+        } else {
+            containers = wq_enumerate(CCParent, 0, scan, nil);
+            wq_log(@"scan: %lu containers from the volume scan", (unsigned long)containers.count);
+        }
         wq_load_display_names();
         for (NSString *path in containers) {
             if (scan.isCancelled) break;
+            NSString *canonical = CCCanonical(path);
+            if ([canonical isEqualToString:CCCanonical(remembered)] || !CCShapeConfirms(canonical)) continue;
+            if (!CCRegisterRoot(canonical)) continue;
+            [candidates insertObject:canonical atIndex:0];
+            break;
+        }
+        for (NSString *path in containers) {
+            if (scan.isCancelled || candidates.count) break;
             if (!CCRegisterRoot(path)) continue;
             [candidates addObject:CCCanonical(path)];
-            break;
         }
     }
     CCAllowFullScan = NO;
     if (scan.isCancelled) return CCFail(@"已停止查找，可随时重试。");
-    if (!candidates.count && !CCRoots.count) return CCFail(allowFullScan ? @"未能确认 CarPlayWallpaper 容器。请导出日志；可能是签名、访问被拒绝或系统结构变化。" : @"快速定位未找到容器。首次使用可尝试完整扫描，可能需要数分钟。");
+    if (!candidates.count && !CCRoots.count) return CCFail(allowFullScan ? @"未能确认 CarPlayWallpaper 容器。请导出日志；可能是签名、访问被拒绝或系统结构变化。" : @"快速定位未找到容器。若系统清理过壁纸缓存，请先在车机上切换一次壁纸再重试，或改用完整扫描。");
     NSString *root = remembered.length ? CCCanonical(remembered) : nil;
     NSArray *files = @[];
     NSMutableArray *issues = [NSMutableArray new];
@@ -627,7 +674,7 @@ static NSNumber *CCWallpaperCacheVersion(NSString *root) {
 }
 static BOOL CCKeepData(NSString *root, NSString *path, NSData *data) {
     path = CCCanonical(path);
-    if (!root.length || ![wq_container_label(root) isEqualToString:CCIdentifier] ||
+    if (!root.length || !CCRootTrusted(root) ||
         ![path.stringByDeletingLastPathComponent isEqualToString:CCWallpaperDirectory(root)] ||
         !CCWallpaperName(path.lastPathComponent) || !data.length || !CCDecode(data)) return NO;
     NSMutableDictionary *records = CCRepairRecords();
@@ -1091,7 +1138,7 @@ static NSString *CCSnapshotRoot(void) {
 // Read only direct regular wallpaper children of a validated container's Caches.
 // Keep a stable version and identity for the later copy-verify-cleanup transaction.
 static NSDictionary *CCLooseWallpaper(NSString *root, NSString *name) {
-    if (!CCWallpaperName(name) || ![wq_container_label(root) isEqual:CCIdentifier]) return nil;
+    if (!CCWallpaperName(name) || !CCRootTrusted(root)) return nil;
     NSString *cursor = root;
     for (NSString *part in @[@"", @"Library", @"Caches"]) {
         if (part.length) cursor = [cursor stringByAppendingPathComponent:part];
@@ -1499,7 +1546,7 @@ static NSArray<NSString *> *CCRecoveryCandidateNames(NSString *root, NSDictionar
     NSString *root = CCRootForPath(path);
     NSDictionary *record = CCEligibleRepairRecords()[path];
     if (!root || ![record isKindOfClass:NSDictionary.class] || ![record[@"root"] isEqual:root] ||
-        ![wq_container_label(root) isEqualToString:CCIdentifier] || !CCOriginalName(path.lastPathComponent))
+        !CCRootTrusted(root) || !CCOriginalName(path.lastPathComponent))
         return CCFail(@"此位置尚未经过本机确认，未执行补回。");
     if (![path.stringByDeletingLastPathComponent isEqualToString:CCWallpaperDirectory(root)] ||
         !CCWallpaperName(path.lastPathComponent))
@@ -1636,7 +1683,7 @@ static void CCAdoptExistingOriginals(void) {
     if (!roots.count) return CCFail(@"未找到车机壁纸缓存。");
     NSUInteger removed = 0, failed = 0;
     for (NSString *root in roots) {
-        if (![wq_container_label(root) isEqualToString:CCIdentifier]) continue;
+        if (!CCRootTrusted(root)) continue;
         NSString *directory = CCWallpaperDirectory(root);
         struct stat dir;
         if (!wq_stat(directory, &dir) || !S_ISDIR(dir.st_mode) || S_ISLNK(dir.st_mode)) continue;
