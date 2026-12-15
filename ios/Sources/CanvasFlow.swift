@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
+import UIKit
 import PhotosUI
 import ImageIO
 import UniformTypeIdentifiers
@@ -1186,6 +1187,7 @@ struct CanvasSettingsView: View {
             }
             Section("关于") {
                 NavigationLink { AppUpdateView() } label: { Label("检查 App 更新", systemImage: "arrow.down.circle") }
+                NavigationLink { SupportAuthorView() } label: { Label("支持 CarVista", systemImage: "cup.and.saucer") }
                 Text("基于公开研究实现。感谢 WQFiles 与 worse_query 作者。GPL-3.0-or-later。")
                     .font(.footnote).foregroundStyle(.secondary)
                 Text("CarVista 错误日志及诊断信息会发送到服务端，用于改进兼容性和优化。")
@@ -1280,5 +1282,50 @@ private struct SupportedVersionsView: View {
             versions = reported.filter(CarPlayCompatibility.canDisplaySuccessRecord)
         }
         catch { failed = true }
+    }
+}
+
+// 入口只写「支持」，不写打赏：愿意的人找得到，不想的人不会被打扰。
+struct SupportAuthorView: View {
+    var body: some View {
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("CarVista 由个人利用业余时间维护，会继续适配新的系统版本。")
+                    Text("如果它帮你省下了找壁纸、改壁纸的时间，可以请作者喝杯咖啡。不请也完全不影响使用。")
+                        .foregroundStyle(.secondary)
+                }
+                .font(.subheadline)
+                .padding(.vertical, 4)
+            }
+            Section {
+                Image("SupportCode")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 320)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .contextMenu {
+                        Button {
+                            save()
+                        } label: { Label("保存到相册", systemImage: "square.and.arrow.down") }
+                    }
+                Text("微信扫一扫，或长按图片保存后用「扫一扫 → 相册」识别。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            } header: {
+                Text("请作者喝杯咖啡")
+            } footer: {
+                Text("感谢每一个愿意支持的人，也感谢只是单纯喜欢这个 App 的人。")
+            }
+        }
+        .navigationTitle("支持 CarVista")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func save() {
+        guard let image = UIImage(named: "SupportCode") else { return }
+        UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
     }
 }
