@@ -28,7 +28,6 @@ struct CarPlayStatusCard: View {
         let setup = "请在车机的「设置 → 壁纸」中切换内置壁纸，生成至少 \(model.requiredCacheColors) 种颜色的缓存。"
         if model.selfChecking { return "正在检查车机壁纸环境…" }
         guard model.hasAccessBackend else { return model.accessPreparationMessage }
-        if model.lastSelfCheckDate == nil { return setup }
         if let summary = model.homeCacheSummary, summary.wallpaperCount > 0 {
             return summary.colorCount < model.requiredCacheColors ? "颜色还不够，" + setup : "可以选用照片替换这些颜色。"
         }

@@ -357,10 +357,18 @@ final class WorkshopModel: ObservableObject {
 
     private var cacheMaintenanceQueued = false
     private var lastCacheMaintenance: Date?
+    // The home card answers on its own, without waiting for a self-check first.
+    // It also must always end at "finished": a row stuck on 检索中 reads like a
+    // hang, and that is what an unset date used to cause.
+    private var lastHomeCacheCheck: Date?
 
     func refreshHomeCarPlayStatus() {
         probeAccessChannel()
-        guard lastSelfCheckDate != nil, !homeCacheCheckQueued else { return }
+        guard !homeCacheCheckQueued else { return }
+        if let lastHomeCacheCheck, Date().timeIntervalSince(lastHomeCacheCheck) < 30 {
+            homeCacheCheckFinished = true
+            return
+        }
         guard hasAccessBackend else {
             homeCacheSummary = nil
             homeCacheCheckFinished = true
@@ -368,15 +376,21 @@ final class WorkshopModel: ObservableObject {
         }
         homeCacheCheckQueued = true
         queue.async {
-            let summary = autoreleasepool {
-                (CCEngine.availableWallpaperFiles() as? [[String: Any]]).map { files in
-                    CarPlayCacheSummary(files: files.map { WallpaperTarget(raw: $0) })
+            let summary = autoreleasepool { () -> CarPlayCacheSummary? in
+                var files = CCEngine.availableWallpaperFiles() as? [[String: Any]]
+                if files?.isEmpty != false {
+                    // No remembered cache to read: locate the container once so the
+                    // card can say how many wallpapers exist instead of 未检索到.
+                    let found = CCEngine.discover(false) as? [String: Any]
+                    files = found?["files"] as? [[String: Any]]
                 }
+                return files.map { CarPlayCacheSummary(files: $0.map { WallpaperTarget(raw: $0) }) }
             }
             DispatchQueue.main.async {
                 self.homeCacheSummary = self.hasAccessBackend ? summary : nil
                 self.homeCacheCheckFinished = true
                 self.homeCacheCheckQueued = false
+                self.lastHomeCacheCheck = Date()
             }
         }
     }
