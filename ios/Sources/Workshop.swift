@@ -90,19 +90,19 @@ struct WallpaperTarget: Identifiable {
     var editable: Bool { !missing && !creatable && WallpaperStorage.validSize(width: width, height: height) }
     var creatable: Bool { raw["create"] as? Bool == true }
     var status: String { raw["status"] as? String ?? (editable ? "可替换" : "暂时无法读取，请重新查找") }
-    // Cache names differ by generation (Blue-Dark-1 on one, 2024BlueDynamic-Dark-11
-    // on another), so read the group as everything between the prefix and the last
-    // two components instead of assuming a known colour word.
+    // Cache names differ by generation (Blue-Dark-1, 2024BlueDynamic-Dark-11, or
+    // 2022ColorDynamic-Dark with no number at all), so read the group as everything
+    // between the prefix and the appearance instead of assuming a known colour word.
     var cacheColor: String? {
         var body = name.lowercased()
         guard body.hasSuffix(".cpbitmap"), body.hasPrefix("carwallpaper") else { return nil }
         body.removeFirst("carwallpaper".count)
         body.removeLast(".cpbitmap".count)
         let parts = body.split(separator: "-")
-        guard parts.count >= 3,
-              ["dark", "light"].contains(String(parts[parts.count - 2])),
-              Int(parts[parts.count - 1]) != nil else { return nil }
-        return parts.dropLast(2).joined(separator: "-")
+        var end = parts.count
+        if end > 0, Int(parts[end - 1]) != nil { end -= 1 }
+        guard end >= 2, ["dark", "light"].contains(String(parts[end - 1])) else { return nil }
+        return parts[..<(end - 1)].joined(separator: "-")
     }
 }
 

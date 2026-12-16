@@ -162,21 +162,28 @@ static BOOL CCEnsureWallpaperDirectory(NSString *root, NSString **errorText) {
     return YES;
 }
 // The cache names change shape between releases: "CARWallpaperBlue-Dark-1" on one
-// generation, "CARWallpaper2024BlueDynamic-Dark-11" on another. Parse from the
-// right — prefix, group (may contain dashes), appearance, version — so a new group
-// vocabulary never needs a code change.
+// generation, "CARWallpaper2024BlueDynamic-Dark-11" on another, and no trailing
+// number at all on others ("CARWallpaper2022ColorDynamic-Dark"). Parse from the
+// right — prefix, group (may contain dashes), appearance, optional version — so a
+// new group vocabulary never needs a code change.
 static BOOL CCWallpaperParseName(NSString *name, NSString **groupOut, NSString **appearanceOut, NSInteger *versionOut) {
     if (![name isKindOfClass:NSString.class] || ![name.pathExtension.lowercaseString isEqualToString:@"cpbitmap"]) return NO;
     NSString *base = name.stringByDeletingPathExtension;
     if (![base.lowercaseString hasPrefix:@"carwallpaper"]) return NO;
     NSString *rest = [base substringFromIndex:[@"CARWallpaper" length]];
     NSArray<NSString *> *parts = [rest componentsSeparatedByString:@"-"];
-    if (parts.count < 3) return NO;
-    NSInteger version = parts.lastObject.integerValue;
-    if (version <= 0) return NO;
-    NSString *appearance = parts[parts.count - 2];
+    if (parts.count < 2) return NO;
+    NSUInteger end = parts.count;
+    NSInteger version = 0;
+    NSString *tail = parts.lastObject;
+    if (tail.length && [tail rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location == NSNotFound) {
+        version = tail.integerValue;
+        if (version <= 0 || parts.count < 3) return NO;
+        end = parts.count - 1;
+    }
+    NSString *appearance = parts[end - 1];
     if (![appearance.lowercaseString isEqualToString:@"dark"] && ![appearance.lowercaseString isEqualToString:@"light"]) return NO;
-    NSString *group = [[parts subarrayWithRange:NSMakeRange(0, parts.count - 2)] componentsJoinedByString:@"-"];
+    NSString *group = [[parts subarrayWithRange:NSMakeRange(0, end - 1)] componentsJoinedByString:@"-"];
     if (!group.length) return NO;
     if (groupOut) *groupOut = group;
     if (appearanceOut) *appearanceOut = appearance;
@@ -582,10 +589,11 @@ static NSData *CCRepairData(NSDictionary *record) {
     return data.length && [CCDigest(data) isEqual:record[@"digest"]] && CCDecode(data) ? data : nil;
 }
 static NSString *CCWallpaperSlot(NSString *path) {
-    NSString *name = path.lastPathComponent;
-    if (!CCWallpaperName(name)) return nil;
-    // Preserve colour + appearance; the final numeric component is a system version.
-    return [name substringToIndex:[name rangeOfString:@"-" options:NSBackwardsSearch].location];
+    NSString *group = nil, *appearance = nil;
+    if (!CCWallpaperParseName(path.lastPathComponent, &group, &appearance, NULL)) return nil;
+    // Colour group + appearance only. The numeric suffix, when a system has one,
+    // is the cache version and must not make two appearances look like one slot.
+    return [NSString stringWithFormat:@"CARWallpaper%@-%@", group, appearance];
 }
 // Names already in the image cache for one colour and appearance, such as
 // CARWallpaperBlue-Dark-14.cpbitmap and CARWallpaperBlue-Dark-16.cpbitmap.
@@ -1123,6 +1131,12 @@ static NSString *CCSnapshotRoot(void) {
         NSMutableArray *matches = NSMutableArray.new;
         for (NSString *name in existingNames) if (CCWallpaperName(name) && [name rangeOfString:prefix options:NSCaseInsensitiveSearch | NSAnchoredSearch].location != NSNotFound) [matches addObject:name];
         if (matches.count > 1) return CCFail([NSString stringWithFormat:@"%@ 存在多个缓存版本，请先检查。", key]);
+        // Some systems name the groups differently (2024BlueDynamic instead of Blue),
+        // and a name this build invents would be written but never read back.
+        if (!matches.count) {
+            for (NSString *name in existingNames) if (CCWallpaperName(name))
+                return CCFail(@"当前系统的壁纸命名与默认壁纸不一致，已跳过补回，以免写入无效文件。");
+        }
         NSNumber *version = matches.count ? nil : CCWallpaperCacheVersion(root);
         if (!matches.count && !version) return CCFail(@"还不知道这台设备的壁纸缓存版本，请先在车机壁纸设置中设定一张内置壁纸。");
         // Reuse the case the cache already writes with, so the same slot never
