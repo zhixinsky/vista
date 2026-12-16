@@ -55,12 +55,18 @@ struct CarPlayStatusCard: View {
             statusRow(icon: "photo.on.rectangle.angled", title: "壁纸缓存", value: cacheValue,
                       detail: cacheDetail,
                       tint: (model.homeCacheSummary?.wallpaperCount ?? 0) > 0 ? .green : .orange)
-            HStack(spacing: 10) {
-                Button { showCheck = true } label: {
-                    Label("CarPlay 自检", systemImage: "waveform.path.ecg").frame(maxWidth: .infinity)
-                }.buttonStyle(.borderedProminent)
-                WallpaperRefreshButton().buttonStyle(.bordered)
-            }.font(.subheadline).padding(.top, 14)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    selfCheckButton
+                    WallpaperRefreshButton().buttonStyle(.bordered)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    selfCheckButton
+                    WallpaperRefreshButton().buttonStyle(.bordered)
+                }
+            }
+            .font(.subheadline)
+            .padding(.top, 14)
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
             .fullScreenCover(isPresented: $showCheck, onDismiss: model.refreshHomeCarPlayStatus) {
@@ -68,6 +74,15 @@ struct CarPlayStatusCard: View {
             }
             .task { model.probeAccessChannel() }
     }
+    private var selfCheckButton: some View {
+        Button { showCheck = true } label: {
+            Label("CarPlay 自检", systemImage: "waveform.path.ecg")
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+    }
+
     private func statusRow(icon: String, title: String, value: String, detail: String, tint: Color) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon)
@@ -123,6 +138,23 @@ struct CarPlaySelfCheckView: View {
         return model.hasRequiredCacheColors ? summary : summary + "，请到车机上点击生成缓存"
     }
     private var ready: Bool { model.carPlayReady }
+    // The carrier step needs the app's own Documents to be a FileProvider domain,
+    // which depends on two Info.plist keys. A signing tool that rewrites Info.plist
+    // silently drops them, and the result looks exactly like "handshake fine, every
+    // resolve refused" — so the app reports what its own bundle actually contains.
+    private var environmentIssue: String? {
+        let info = Bundle.main.infoDictionary ?? [:]
+        var missing: [String] = []
+        if info["UIFileSharingEnabled"] == nil { missing.append("UIFileSharingEnabled") }
+        if info["LSSupportsOpeningDocumentsInPlace"] == nil { missing.append("LSSupportsOpeningDocumentsInPlace") }
+        if !missing.isEmpty {
+            return "安装包缺少 \(missing.joined(separator: "、"))，重签时 Info.plist 被改写了，请用原始包重新签名"
+        }
+        if !FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Documents") {
+            return "Documents 目录尚不存在，重新打开 App 后再检测一次"
+        }
+        return nil
+    }
     // When worse_query is gone — no App Group, or a system it no longer answers
     // on — the Hotd0g handshake decides this row; before the probe finishes it
     // stays neutral instead of showing a stale verdict.
@@ -141,6 +173,7 @@ struct CarPlaySelfCheckView: View {
                     VStack(spacing: 0) {
                         row("设备信息", detail: deviceDescription, good: true)
                         row("CarVista 版本", detail: model.appVersion, good: true)
+                        row("运行环境", detail: environmentIssue ?? "文件共享与就地打开已开启", good: environmentIssue == nil)
                         row("系统兼容性", detail: "iOS \(UIDevice.current.systemVersion)", good: supported)
                         row("写入通道", detail: model.accessChannelStatus, good: accessChannelGood)
                         if checked, let failure = model.hotd0gFailureDetail {
