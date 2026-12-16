@@ -99,6 +99,23 @@ struct CarPlaySelfCheckView: View {
     private var mapped: [String: Any] { evidence["mappedCache"] as? [String: Any] ?? [:] }
     private var checked: Bool { model.selfCheckDate != nil && !model.selfChecking }
     private var readable: Bool { mapped["listingSucceeded"] as? Bool == true }
+    // Name the actual folder and the reason: "尚未确认" covered both a missing
+    // cache and a refused read, which need completely different answers.
+    private var mappedPathTail: String {
+        let parts = (mapped["path"] as? String ?? "").split(separator: "/")
+        return parts.suffix(2).joined(separator: "/")
+    }
+    private var accessDetail: String {
+        guard checked else { return "等待检索" }
+        if readable { return "目标壁纸目录可列出（\(mappedPathTail)）" }
+        if let errnoValue = mapped["statErrno"] as? NSNumber {
+            let code = errnoValue.intValue
+            if code == ENOENT { return "车机还没有生成壁纸缓存（\(mappedPathTail)）" }
+            return "缓存目录不可访问：errno \(code)（\(mappedPathTail)）"
+        }
+        if let error = mapped["listingError"] as? String { return "目录存在但读取被拒绝：\(error)" }
+        return "尚未确认可读取目标壁纸目录"
+    }
     private var count: Int { model.targets.filter(\.editable).count }
     private var cacheDetail: String {
         guard checked else { return "等待检索" }
@@ -136,7 +153,7 @@ struct CarPlaySelfCheckView: View {
                             row("签名匹配", detail: model.signingStatus, good: model.signingMatches,
                                 copy: model.signingMatches == true ? nil : model.signingSuggestedBundleID)
                         }
-                        row("实际访问权限", detail: checked ? readable ? "目标壁纸目录可列出" : "尚未确认可读取目标壁纸目录" : "等待检索", good: checked ? readable : nil)
+                        row("实际访问权限", detail: accessDetail, good: checked ? readable : nil)
                         row("CarPlay 容器", detail: checked ? model.root.isEmpty ? "未定位，请重新检测" : "已定位并确认身份" : "等待检索", good: checked ? !model.root.isEmpty : nil)
                         row("壁纸缓存", detail: cacheDetail,
                             good: checked ? model.hasRequiredCacheColors : nil)

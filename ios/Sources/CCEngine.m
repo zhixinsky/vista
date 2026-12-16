@@ -82,8 +82,51 @@ static BOOL CCRegisterRoot(NSString *path) {
     return YES;
 }
 static NSString *CCKeptDirectory(NSString *root);
-static NSString *CCWallpaperDirectory(NSString *root) {
+static NSString *const CCWallpaperDirectoryRecordsKey = @"CarVistaWallpaperDirectories";
+static NSDictionary<NSString *, NSString *> *CCWallpaperDirectoryRecords(void) {
+    NSDictionary *stored = [NSUserDefaults.standardUserDefaults dictionaryForKey:CCWallpaperDirectoryRecordsKey];
+    return [stored isKindOfClass:NSDictionary.class] ? stored : @{};
+}
+static NSString *CCRememberedWallpaperDirectory(NSString *root) {
+    NSString *path = CCWallpaperDirectoryRecords()[root];
+    return [path isKindOfClass:NSString.class] ? path : @"";
+}
+static void CCRememberWallpaperDirectory(NSString *root, NSString *path) {
+    if (!root.length || !path.length) return;
+    NSMutableDictionary *records = [CCWallpaperDirectoryRecords() mutableCopy];
+    if ([records[root] isEqual:path]) return;
+    records[root] = path;
+    [NSUserDefaults.standardUserDefaults setObject:records forKey:CCWallpaperDirectoryRecordsKey];
+}
+// Plain lstat: naming the folder must never cost a chain round trip.
+static BOOL CCDirectoryExists(NSString *path) {
+    struct stat st;
+    return lstat(path.fileSystemRepresentation, &st) == 0 && S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode);
+}
+static NSString *CCDefaultWallpaperDirectory(NSString *root) {
     return [CCCanonical(root) stringByAppendingPathComponent:@"Library/Caches/MappedImageCache/com.apple.CarPlayApp.wallpaper-images"];
+}
+// The cache namespace has not always carried this exact name, and iOS deletes the
+// folder whenever it rebuilds the cache. Prefer whatever actually exists under
+// MappedImageCache, and fall back to the canonical name so repair can recreate it.
+static NSString *CCWallpaperDirectory(NSString *root) {
+    NSString *canonical = CCCanonical(root);
+    NSString *remembered = CCRememberedWallpaperDirectory(canonical);
+    if (remembered.length && CCDirectoryExists(remembered)) return remembered;
+    NSString *fixed = CCDefaultWallpaperDirectory(canonical);
+    if (CCDirectoryExists(fixed)) {
+        CCRememberWallpaperDirectory(canonical, fixed);
+        return fixed;
+    }
+    NSString *mapped = [canonical stringByAppendingPathComponent:@"Library/Caches/MappedImageCache"];
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:mapped error:nil]) {
+        if ([name rangeOfString:@"wallpaper" options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
+        NSString *candidate = [mapped stringByAppendingPathComponent:name];
+        if (!CCDirectoryExists(candidate)) continue;
+        CCRememberWallpaperDirectory(canonical, candidate);
+        return candidate;
+    }
+    return fixed;
 }
 // Recreate only the fixed cache hierarchy in an identity-checked container.
 // Validate top-down so an unavailable parent or symlink is never followed.
@@ -118,7 +161,7 @@ static BOOL CCEnsureWallpaperDirectory(NSString *root, NSString **errorText) {
 static BOOL CCWallpaperName(NSString *name) {
     static NSRegularExpression *pattern;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ pattern = [NSRegularExpression regularExpressionWithPattern:@"^CARWallpaper[A-Za-z0-9]+-(Dark|Light)-[0-9]+\\.cpbitmap$" options:0 error:nil]; });
+    dispatch_once(&once, ^{ pattern = [NSRegularExpression regularExpressionWithPattern:@"^CARWallpaper[A-Za-z0-9]+-(Dark|Light)-[0-9]+\\.cpbitmap$" options:NSRegularExpressionCaseInsensitive error:nil]; });
     return [pattern firstMatchInString:name options:0 range:NSMakeRange(0, name.length)] != nil;
 }
 
@@ -266,9 +309,28 @@ static NSArray *CCWalkFrom(NSString *root, NSString *start, NSString *skip, NSMu
     if (queue.count || count > 20000) [issues addObject:@"达到 20000 个目录项上限，扫描不完整"];
     return files;
 }
+// A listing of MappedImageCache is one chain round trip, which is why the resolver
+// above stays on plain lstat and only this fallback — reached once per chosen
+// container — asks the channel to name the folder.
+static NSString *CCResolveWallpaperDirectory(NSString *root) {
+    NSString *mapped = [CCCanonical(root) stringByAppendingPathComponent:@"Library/Caches/MappedImageCache"];
+    for (NSString *name in wq_list(mapped, NULL)) {
+        if ([name rangeOfString:@"wallpaper" options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
+        NSString *candidate = [mapped stringByAppendingPathComponent:name];
+        if (!CCDirectoryExists(candidate)) continue;
+        CCRememberWallpaperDirectory(CCCanonical(root), candidate);
+        wq_log(@"CarVista: wallpaper cache folder is %@", candidate);
+        return candidate;
+    }
+    return nil;
+}
 static NSArray *CCWalkContainer(NSString *root, NSMutableArray *issues, WQScanCancellation *scan) {
     NSString *directory = CCWallpaperDirectory(root);
     struct stat st;
+    if (!CCDirectoryExists(directory)) {
+        NSString *resolved = CCResolveWallpaperDirectory(root);
+        if (resolved.length) directory = resolved;
+    }
     if (!wq_stat(directory, &st) || !S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode)) {
         [issues addObject:@"未找到车机壁纸图片缓存目录"];
         NSString *caches = [CCCanonical(root) stringByAppendingPathComponent:@"Library/Caches"];
@@ -349,7 +411,12 @@ static NSString *CCRootForPath(NSString *path);
     if (!(wq_app_group().length && wq_worse_query_supported())) parentGrant = wq_grant(CCParent);
     NSArray *paths = wq_ls_container_paths(nil);
     for (NSString *path in paths) {
-        if (![wq_bundle_id_for_container(path) isEqualToString:CCIdentifier] || !CCRegisterRoot(path)) continue;
+        // The label is one proof, the cache folder is the other. On releases where
+        // the cache moved to another container the label never names ours, and a
+        // label-only filter here would have hidden the container that does hold it.
+        if (![wq_bundle_id_for_container(path) isEqualToString:CCIdentifier] &&
+            !CCShapeConfirms(CCCanonical(path))) continue;
+        if (!CCRegisterRoot(path)) continue;
         NSString *canonical = CCCanonical(path);
         if ([canonical isEqualToString:CCCanonical(remembered)]) continue;
         if (CCNoteConfirms(canonical)) [candidates insertObject:canonical atIndex:0];
@@ -504,12 +571,23 @@ static NSArray<NSString *> *CCWallpaperSlotNames(NSString *root, NSString *key) 
     NSString *prefix = [NSString stringWithFormat:@"CARWallpaper%@-", key];
     NSMutableArray *names = NSMutableArray.new;
     for (NSString *name in wq_list(CCWallpaperDirectory(root), NULL)) {
-        if (!CCWallpaperName(name) || ![name hasPrefix:prefix]) continue;
+        if (!CCWallpaperName(name) || [name rangeOfString:prefix options:NSCaseInsensitiveSearch | NSAnchoredSearch].location == NSNotFound) continue;
         struct stat st;
         NSString *path = [CCWallpaperDirectory(root) stringByAppendingPathComponent:name];
         if (wq_stat(path, &st) && S_ISREG(st.st_mode) && !S_ISLNK(st.st_mode)) [names addObject:name];
     }
     return names;
+}
+// Whatever casing the cache already writes with. A hardcoded "CARWallpaper"
+// would add a second, differently-cased name for the same slot.
+static NSString *CCWallpaperPrefix(NSArray<NSString *> *names) {
+    for (NSString *name in names) {
+        if (!CCWallpaperName(name)) continue;
+        NSRange range = [name rangeOfString:@"wallpaper" options:NSCaseInsensitiveSearch];
+        if (range.location == NSNotFound) continue;
+        return [name substringToIndex:NSMaxRange(range)];
+    }
+    return @"CARWallpaper";
 }
 static void CCCollectWallpaperVersions(NSString *directory, NSMutableSet *versions) {
     for (NSString *name in wq_list(directory, NULL) ?: @[]) {
@@ -1020,11 +1098,13 @@ static NSString *CCSnapshotRoot(void) {
         if (![result[@"ok"] boolValue]) return result;
         NSString *prefix = [NSString stringWithFormat:@"CARWallpaper%@-", key];
         NSMutableArray *matches = NSMutableArray.new;
-        for (NSString *name in existingNames) if (CCWallpaperName(name) && [name hasPrefix:prefix]) [matches addObject:name];
+        for (NSString *name in existingNames) if (CCWallpaperName(name) && [name rangeOfString:prefix options:NSCaseInsensitiveSearch | NSAnchoredSearch].location != NSNotFound) [matches addObject:name];
         if (matches.count > 1) return CCFail([NSString stringWithFormat:@"%@ 存在多个缓存版本，请先检查。", key]);
         NSNumber *version = matches.count ? nil : CCWallpaperCacheVersion(root);
         if (!matches.count && !version) return CCFail(@"还不知道这台设备的壁纸缓存版本，请先在车机壁纸设置中设定一张内置壁纸。");
-        NSString *name = matches.firstObject ?: [NSString stringWithFormat:@"CARWallpaper%@-%@.cpbitmap", key, version];
+        // Reuse the case the cache already writes with, so the same slot never
+        // shows up twice as CARWallpaper… and carwallpaper….
+        NSString *name = matches.firstObject ?: [NSString stringWithFormat:@"%@%@-%@.cpbitmap", CCWallpaperPrefix(existingNames), key, version];
         NSString *target = [directory stringByAppendingPathComponent:name];
         NSData *data = [NSData dataWithContentsOfFile:source];
         encoded[target] = data;
