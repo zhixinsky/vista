@@ -25,7 +25,6 @@ static NSDictionary *CCFail(NSString *text) { return @{@"ok": @NO, @"message": t
 static NSString *const CCSuppressWallpaperFillKey = @"CarVistaSuppressWallpaperFillUntil";
 static NSString *const CCResumedWallpaperCopiesKey = @"CarVistaResumedWallpaperCopies";
 static NSString *const CCCustomWallpaperChoicesKey = @"CarVistaCustomWallpaperChoices";
-static NSString *const CCWallpaperCacheVersionKey = @"CarVistaWallpaperCacheVersion";
 static BOOL CCWallpaperFillSuppressed(void) {
     return [NSUserDefaults.standardUserDefaults doubleForKey:CCSuppressWallpaperFillKey] > [NSDate date].timeIntervalSince1970;
 }
@@ -596,41 +595,6 @@ static NSString *CCWallpaperSlot(NSString *path) {
     return [NSString stringWithFormat:@"CARWallpaper%@-%@", group, appearance];
 }
 // Names already in the image cache for one colour and appearance, such as
-// CARWallpaperBlue-Dark-14.cpbitmap and CARWallpaperBlue-Dark-16.cpbitmap.
-static NSArray<NSString *> *CCWallpaperSlotNames(NSString *root, NSString *key) {
-    NSString *prefix = [NSString stringWithFormat:@"CARWallpaper%@-", key];
-    NSMutableArray *names = NSMutableArray.new;
-    for (NSString *name in wq_list(CCWallpaperDirectory(root), NULL)) {
-        if (!CCWallpaperName(name) || [name rangeOfString:prefix options:NSCaseInsensitiveSearch | NSAnchoredSearch].location == NSNotFound) continue;
-        struct stat st;
-        NSString *path = [CCWallpaperDirectory(root) stringByAppendingPathComponent:name];
-        if (wq_stat(path, &st) && S_ISREG(st.st_mode) && !S_ISLNK(st.st_mode)) [names addObject:name];
-    }
-    return names;
-}
-// Whatever casing the cache already writes with. A hardcoded "CARWallpaper"
-// would add a second, differently-cased name for the same slot.
-static NSString *CCWallpaperPrefix(NSArray<NSString *> *names) {
-    for (NSString *name in names) {
-        if (!CCWallpaperName(name)) continue;
-        NSRange range = [name rangeOfString:@"wallpaper" options:NSCaseInsensitiveSearch];
-        if (range.location == NSNotFound) continue;
-        return [name substringToIndex:NSMaxRange(range)];
-    }
-    return @"CARWallpaper";
-}
-static void CCCollectWallpaperVersions(NSString *directory, NSMutableSet *versions) {
-    for (NSString *name in wq_list(directory, NULL) ?: @[]) {
-        if (!CCWallpaperName(name)) continue;
-        NSString *suffix = [[name stringByDeletingPathExtension] componentsSeparatedByString:@"-"].lastObject;
-        NSInteger value = suffix.integerValue;
-        if (value > 0) [versions addObject:@(value)];
-    }
-}
-// Suffix CarPlay already uses in this cache. Not the phone's iOS version, and not a fixed 14 or 16.
-// After iOS clears wallpaper-images, the old files sit directly in Library/Caches and still carry the suffix.
-// A single suffix is remembered for the next time both directories are empty.
-// Nil when the visible files mix several suffixes, or nothing was ever seen.
 // A durable per-slot guard keeps an older copy from returning after a newer
 // cache write whose recovery copy could not be saved.
 static NSString *CCRecoveryWriteGuardsPath(void) {
@@ -706,8 +670,11 @@ static NSArray<NSString *> *CCValidSlotNames(NSArray *names) {
         [versions addObject:@(version)];
     }
     // What this check guards is a half-covered set, not a fixed 6 groups / 12 files:
-    // every group the cache actually has must carry both appearances, one version.
-    for (NSMutableSet *seen in appearances.allValues) if (seen.count < 2) return nil;
+    // one group carrying both appearances is enough to remember the slot names, and
+    // a cache that only has the selected group must still be repairable.
+    NSUInteger complete = 0;
+    for (NSMutableSet *seen in appearances.allValues) if (seen.count >= 2) complete++;
+    if (!complete) return nil;
     if (versions.count != 1) return nil;
     return [unique.allObjects sortedArrayUsingSelector:@selector(compare:)];
 }
@@ -770,18 +737,6 @@ static void CCRecordVerifiedReplacement(NSString *root, NSString *path, NSData *
     wq_log(@"CarVista automatic repair: all 12 wallpaper copies verified; pause cleared");
 }
 
-static NSNumber *CCWallpaperCacheVersion(NSString *root) {
-    NSMutableSet *versions = NSMutableSet.new;
-    CCCollectWallpaperVersions(CCWallpaperDirectory(root), versions);
-    if (!versions.count) CCCollectWallpaperVersions([CCCanonical(root) stringByAppendingPathComponent:@"Library/Caches"], versions);
-    if (versions.count == 1) {
-        [NSUserDefaults.standardUserDefaults setInteger:[versions.anyObject integerValue] forKey:CCWallpaperCacheVersionKey];
-        return versions.anyObject;
-    }
-    if (versions.count > 1) return nil;
-    NSInteger remembered = [NSUserDefaults.standardUserDefaults integerForKey:CCWallpaperCacheVersionKey];
-    return remembered > 0 ? @(remembered) : nil;
-}
 static BOOL CCKeepData(NSString *root, NSString *path, NSData *data) {
     path = CCCanonical(path);
     if (!root.length || !CCRootTrusted(root) ||
@@ -1100,15 +1055,16 @@ static NSString *CCSnapshotRoot(void) {
     return @{@"ok":@YES};
 }
 + (NSDictionary *)restoreDefaults:(NSDictionary<NSString *, NSData *> *)images {
-    NSSet *allowed = [NSSet setWithArray:@[@"Black", @"Blue", @"Brown", @"DarkBlue", @"Green", @"Grey", @"Hero", @"Lilac", @"Purple", @"Red", @"Teal"]];
-    if (images.count != 12) return CCFail(@"默认壁纸不完整，请重新下载。");
+    // Group names come from the backend, so only the shape is checked here: a
+    // "<group>-<Dark|Light>" pair per image, any vocabulary.
+    if (images.count < 2 || images.count % 2) return CCFail(@"默认壁纸不完整，请重新下载。");
     NSMutableSet *groups = NSMutableSet.new;
     for (NSString *key in images) {
         NSArray *parts = [key componentsSeparatedByString:@"-"];
-        if (parts.count != 2 || ![allowed containsObject:parts[0]] || ![@[@"Dark", @"Light"] containsObject:parts[1]]) return CCFail(@"默认壁纸配置无效。");
+        if (parts.count != 2 || ![(NSString *)parts[0] length] || ![@[@"Dark", @"Light"] containsObject:parts[1]]) return CCFail(@"默认壁纸配置无效。");
         [groups addObject:parts[0]];
     }
-    if (groups.count != 6) return CCFail(@"默认壁纸配置无效。");
+    if (!groups.count) return CCFail(@"默认壁纸配置无效。");
     NSDictionary *found = [self discover:YES];
     NSString *root = found[@"root"];
     if (![found[@"ok"] boolValue] || !root.length || !CCRegisterRoot(root)) return CCFail(found[@"message"] ?: @"未找到车机壁纸目录。");
@@ -1122,27 +1078,51 @@ static NSString *CCSnapshotRoot(void) {
     [NSFileManager.defaultManager createDirectoryAtPath:temp withIntermediateDirectories:YES attributes:nil error:nil];
     NSArray *existingNames = wq_list(directory, NULL);
     if (!existingNames) return CCFail(@"无法读取壁纸缓存目录。");
+    // Cache group names differ per release (Blue on 26/27, 2023BlueDynamic on 18,
+    // 2022ColorDynamic on 17.3), so pair by appearance and sorted order: exact name
+    // first, otherwise the bundled default at the same position. Only slots that
+    // already exist are filled — a name this build invents is never read by the
+    // system, so writing one would look like success and change nothing.
+    NSMutableArray<NSString *> *cacheGroups = NSMutableArray.new;
+    NSMutableDictionary<NSString *, NSString *> *fileBySlot = NSMutableDictionary.new;
+    for (NSString *name in existingNames) {
+        NSString *group = nil, *appearance = nil;
+        if (!CCWallpaperParseName(name, &group, &appearance, NULL)) continue;
+        BOOL known = NO;
+        for (NSString *seen in cacheGroups) if ([seen caseInsensitiveCompare:group] == NSOrderedSame) { known = YES; break; }
+        if (!known) [cacheGroups addObject:group];
+        fileBySlot[[NSString stringWithFormat:@"%@|%@", group.lowercaseString, appearance.lowercaseString]] = name;
+    }
+    [cacheGroups sortUsingSelector:@selector(caseInsensitiveCompare:)];
+    if (!cacheGroups.count) return CCFail(@"当前没有可补回的壁纸缓存。请先在车机的壁纸设置里选用一张内置壁纸。");
+    NSMutableArray<NSString *> *sourceGroups = NSMutableArray.new;
     for (NSString *key in images) {
+        NSString *group = [key componentsSeparatedByString:@"-"].firstObject;
+        BOOL known = NO;
+        for (NSString *seen in sourceGroups) if ([seen caseInsensitiveCompare:group] == NSOrderedSame) { known = YES; break; }
+        if (!known) [sourceGroups addObject:group];
+    }
+    [sourceGroups sortUsingSelector:@selector(caseInsensitiveCompare:)];
+    NSMutableArray<NSArray<NSString *> *> *plan = NSMutableArray.new;
+    for (NSUInteger index = 0; index < cacheGroups.count; index++) {
+        NSString *group = cacheGroups[index];
+        NSString *source = nil;
+        for (NSString *candidate in sourceGroups) if ([candidate caseInsensitiveCompare:group] == NSOrderedSame) { source = candidate; break; }
+        if (!source) source = sourceGroups[index % sourceGroups.count];
+        for (NSString *appearance in @[@"Dark", @"Light"]) {
+            NSString *name = fileBySlot[[NSString stringWithFormat:@"%@|%@", group.lowercaseString, appearance.lowercaseString]];
+            NSString *key = [NSString stringWithFormat:@"%@-%@", source, appearance];
+            if (!name.length || !images[key]) continue;
+            [plan addObject:@[key, name]];
+        }
+    }
+    for (NSArray<NSString *> *step in plan) {
+        NSString *key = step[0];
         UIImage *image = [UIImage imageWithData:images[key]];
         NSString *source = [temp stringByAppendingPathComponent:[key stringByAppendingPathExtension:@"cpbitmap"]];
         NSDictionary *result = image ? [self encode:image to:source] : CCFail(@"原图无效。");
         if (![result[@"ok"] boolValue]) return result;
-        NSString *prefix = [NSString stringWithFormat:@"CARWallpaper%@-", key];
-        NSMutableArray *matches = NSMutableArray.new;
-        for (NSString *name in existingNames) if (CCWallpaperName(name) && [name rangeOfString:prefix options:NSCaseInsensitiveSearch | NSAnchoredSearch].location != NSNotFound) [matches addObject:name];
-        if (matches.count > 1) return CCFail([NSString stringWithFormat:@"%@ 存在多个缓存版本，请先检查。", key]);
-        // Some systems name the groups differently (2024BlueDynamic instead of Blue),
-        // and a name this build invents would be written but never read back.
-        if (!matches.count) {
-            for (NSString *name in existingNames) if (CCWallpaperName(name))
-                return CCFail(@"当前系统的壁纸命名与默认壁纸不一致，已跳过补回，以免写入无效文件。");
-        }
-        NSNumber *version = matches.count ? nil : CCWallpaperCacheVersion(root);
-        if (!matches.count && !version) return CCFail(@"还不知道这台设备的壁纸缓存版本，请先在车机壁纸设置中设定一张内置壁纸。");
-        // Reuse the case the cache already writes with, so the same slot never
-        // shows up twice as CARWallpaper… and carwallpaper….
-        NSString *name = matches.firstObject ?: [NSString stringWithFormat:@"%@%@-%@.cpbitmap", CCWallpaperPrefix(existingNames), key, version];
-        NSString *target = [directory stringByAppendingPathComponent:name];
+        NSString *target = [directory stringByAppendingPathComponent:step[1]];
         NSData *data = [NSData dataWithContentsOfFile:source];
         encoded[target] = data;
         struct stat st;
@@ -1158,7 +1138,7 @@ static NSString *CCSnapshotRoot(void) {
         NSString *error = nil;
         if (!CCSetRecoveryWriteGuard(target, YES)) return CCFail(@"无法保护旧恢复副本，已停止还原。");
         BOOL ok = version ? wq_write_if_unchanged_get_version(target, data, version, NULL, &error) : wq_create_file(target, data, &error);
-        if (!ok || ![wq_read(target, 0, NULL) isEqualToData:data]) return CCFail([NSString stringWithFormat:@"已恢复 %lu/12 个文件。%@", (unsigned long)completed, error ?: @"文件校验失败，可恢复应用前备份。"]);
+        if (!ok || ![wq_read(target, 0, NULL) isEqualToData:data]) return CCFail([NSString stringWithFormat:@"已恢复 %lu/%lu 个文件。%@", (unsigned long)completed, (unsigned long)encoded.count, error ?: @"文件校验失败，可恢复应用前备份。"]);
         wq_set_user_immutable(target);
         CCSetCustomWallpaperChoice(target, nil);
         CCSaveVerifiedRecoveryCopy(root, target, data);
