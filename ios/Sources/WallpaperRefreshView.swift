@@ -10,6 +10,7 @@ struct WallpaperRefreshButton: View {
     var body: some View {
         Button { showing = true } label: {
             Label("重启 CarPlay", systemImage: "arrow.clockwise")
+                .fixedSize(horizontal: true, vertical: false)
         }
         .disabled(model.busy || controller.active)
         .accessibilityIdentifier("wallpaper.refresh")
