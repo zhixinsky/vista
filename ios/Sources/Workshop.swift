@@ -279,6 +279,13 @@ final class WorkshopModel: ObservableObject {
         guard let signing = selfCheckResult?["signing"] as? [String: Any] else { return nil }
         return (signing["matchesBundle"] as? NSNumber)?.boolValue
     }
+    // The bundle id already carries the team prefix, so the identity the system
+    // derives is TEAM.TEAM.bundle-id. The pair still looks consistent, which is
+    // why this needs its own sentence instead of a bare "不匹配".
+    var signingBundleRepeatsTeam: Bool {
+        guard let signing = selfCheckResult?["signing"] as? [String: Any] else { return false }
+        return (signing["bundleRepeatsTeam"] as? NSNumber)?.boolValue == true
+    }
     // What a re-sign should put in its bundle-id field: the identifier part of the
     // App ID this build was signed under. The signer expands it back into
     // TEAMID.<value>, which is the whole point. A wildcard has no identifier part,
@@ -302,6 +309,9 @@ final class WorkshopModel: ObservableObject {
         // alone would look like a coin flip; name the value that makes it connect.
         if appID.isEmpty {
             return "bundle=\(bundle) · 没有 application-identifier · 重签时确认签名工具写入了 application-identifier"
+        }
+        if signingBundleRepeatsTeam, let suggested = signingSuggestedBundleID {
+            return "bundle=\(bundle) · appid=\(appID) · bundle id 带了团队前缀，重签时只填 \(suggested)"
         }
         if let suggested = signingSuggestedBundleID {
             return "bundle=\(bundle) · appid=\(appID) · 不匹配，重签时把 bundle id 改成 \(suggested)"

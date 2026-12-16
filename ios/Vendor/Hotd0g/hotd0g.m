@@ -138,9 +138,24 @@ NSDictionary<NSString *, id> *hd_signing(void) {
     }
 
     NSString *bundleID = [NSBundle mainBundle].bundleIdentifier ?: @"";
-    BOOL matches = appID.length > 0 && bundleID.length > 0
-        && ([appID isEqualToString:bundleID]
-            || [appID hasSuffix:[@"." stringByAppendingString:bundleID]]);
+    // An App ID is TEAM.bundle-id, and the system derives a running app's identity
+    // the same way. Handing the whole App ID to a signer's bundle-id field installs
+    // the app as TEAM.TEAM.bundle-id while the entitlement still reads TEAM.bundle-id:
+    // the raw strings look paired, the derived identities do not. Compare the
+    // derived identity, and call the doubled prefix out instead of accepting it.
+    NSString *teamPrefix = team.length ? [team stringByAppendingString:@"."] : @"";
+    BOOL bundleRepeatsTeam = teamPrefix.length > 0 && bundleID.length > teamPrefix.length
+        && [bundleID hasPrefix:teamPrefix];
+    BOOL matches = NO;
+    if (appID.length > 0 && bundleID.length > 0 && !bundleRepeatsTeam) {
+        if (teamPrefix.length > 0) {
+            matches = [appID isEqualToString:[teamPrefix stringByAppendingString:bundleID]];
+        } else {
+            // No team in the entitlement: fall back to the looser pairing.
+            matches = [appID isEqualToString:bundleID]
+                || [appID hasSuffix:[@"." stringByAppendingString:bundleID]];
+        }
+    }
 
     info[@"bundleIdentifier"] = bundleID;
     info[@"applicationIdentifier"] = appID;
@@ -149,14 +164,16 @@ NSDictionary<NSString *, id> *hd_signing(void) {
     info[@"profilePresent"] = @(profile.length > 0);
     info[@"profileHasSiri"] = @(profileHasSiri);
     info[@"matchesBundle"] = @(matches);
+    info[@"bundleRepeatsTeam"] = @(bundleRepeatsTeam);
     info[@"summary"] = [NSString stringWithFormat:
-        @"bundle=%@ appid=%@ team=%@ siri=%@ profile=%@ siriInProfile=%@ 匹配=%@",
+        @"bundle=%@ appid=%@ team=%@ siri=%@ profile=%@ siriInProfile=%@ 团队前缀重复=%@ 匹配=%@",
         bundleID.length ? bundleID : @"-",
         appID.length ? appID : @"-",
         team.length ? team : @"-",
         siri,
         profile.length ? @"yes" : @"no",
         profileHasSiri ? @"yes" : @"no",
+        bundleRepeatsTeam ? @"yes" : @"no",
         matches ? @"yes" : @"no"];
     return info;
 }
