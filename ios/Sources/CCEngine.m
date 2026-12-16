@@ -120,7 +120,7 @@ static NSString *CCWallpaperDirectory(NSString *root) {
     }
     NSString *mapped = [canonical stringByAppendingPathComponent:@"Library/Caches/MappedImageCache"];
     for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:mapped error:nil]) {
-        if ([name rangeOfString:@"wallpaper" options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
+        if (![name.lowercaseString hasSuffix:@"wallpaper-images"]) continue;
         NSString *candidate = [mapped stringByAppendingPathComponent:name];
         if (!CCDirectoryExists(candidate)) continue;
         CCRememberWallpaperDirectory(canonical, candidate);
@@ -136,6 +136,9 @@ static BOOL CCEnsureWallpaperDirectory(NSString *root, NSString **errorText) {
         return NO;
     }
     NSString *cursor = CCCanonical(root);
+    // A renamed cache folder that already exists is the folder the system reads;
+    // rebuilding the canonical one beside it would only add a second, unused copy.
+    if (CCDirectoryExists(CCWallpaperDirectory(root))) return YES;
     NSArray *parts = @[@"", @"Library", @"Caches", @"MappedImageCache", @"com.apple.CarPlayApp.wallpaper-images"];
     for (NSString *part in parts) {
         if (part.length) cursor = [cursor stringByAppendingPathComponent:part];
@@ -315,7 +318,7 @@ static NSArray *CCWalkFrom(NSString *root, NSString *start, NSString *skip, NSMu
 static NSString *CCResolveWallpaperDirectory(NSString *root) {
     NSString *mapped = [CCCanonical(root) stringByAppendingPathComponent:@"Library/Caches/MappedImageCache"];
     for (NSString *name in wq_list(mapped, NULL)) {
-        if ([name rangeOfString:@"wallpaper" options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
+        if (![name.lowercaseString hasSuffix:@"wallpaper-images"]) continue;
         NSString *candidate = [mapped stringByAppendingPathComponent:name];
         if (!CCDirectoryExists(candidate)) continue;
         CCRememberWallpaperDirectory(CCCanonical(root), candidate);
