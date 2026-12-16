@@ -56,14 +56,8 @@ struct CarPlayStatusCard: View {
                       detail: cacheDetail,
                       tint: (model.homeCacheSummary?.wallpaperCount ?? 0) > 0 ? .green : .orange)
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    selfCheckButton
-                    WallpaperRefreshButton().buttonStyle(.bordered)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    selfCheckButton
-                    WallpaperRefreshButton().buttonStyle(.bordered)
-                }
+                actions(compact: false)
+                actions(compact: true)
             }
             .font(.subheadline)
             .padding(.top, 14)
@@ -74,13 +68,19 @@ struct CarPlayStatusCard: View {
             }
             .task { model.probeAccessChannel() }
     }
-    private var selfCheckButton: some View {
-        Button { showCheck = true } label: {
-            Label("CarPlay 自检", systemImage: "waveform.path.ecg")
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(maxWidth: .infinity)
+    private func actions(compact: Bool) -> some View {
+        HStack(spacing: 10) {
+            Button { showCheck = true } label: {
+                Label(compact ? "自检" : "CarPlay 自检", systemImage: "waveform.path.ecg")
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityLabel("CarPlay 自检")
+
+            WallpaperRefreshButton(compact: compact)
+                .buttonStyle(.bordered)
         }
-        .buttonStyle(.borderedProminent)
     }
 
     private func statusRow(icon: String, title: String, value: String, detail: String, tint: Color) -> some View {

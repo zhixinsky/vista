@@ -6,13 +6,15 @@ struct WallpaperRefreshButton: View {
     @EnvironmentObject private var model: WorkshopModel
     @StateObject private var controller = RespringController()
     @State private var showing = false
+    var compact = false
 
     var body: some View {
         Button { showing = true } label: {
-            Label("重启 CarPlay", systemImage: "arrow.clockwise")
+            Label(compact ? "重启" : "重启 CarPlay", systemImage: "arrow.clockwise")
                 .fixedSize(horizontal: true, vertical: false)
         }
         .disabled(model.busy || controller.active)
+        .accessibilityLabel("重启 CarPlay")
         .accessibilityIdentifier("wallpaper.refresh")
         .modifier(CarPlayRestartPrompt(isPresented: $showing, controller: controller))
     }
