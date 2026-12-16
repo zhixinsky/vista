@@ -161,11 +161,30 @@ static BOOL CCEnsureWallpaperDirectory(NSString *root, NSString **errorText) {
     }
     return YES;
 }
+// The cache names change shape between releases: "CARWallpaperBlue-Dark-1" on one
+// generation, "CARWallpaper2024BlueDynamic-Dark-11" on another. Parse from the
+// right — prefix, group (may contain dashes), appearance, version — so a new group
+// vocabulary never needs a code change.
+static BOOL CCWallpaperParseName(NSString *name, NSString **groupOut, NSString **appearanceOut, NSInteger *versionOut) {
+    if (![name isKindOfClass:NSString.class] || ![name.pathExtension.lowercaseString isEqualToString:@"cpbitmap"]) return NO;
+    NSString *base = name.stringByDeletingPathExtension;
+    if (![base.lowercaseString hasPrefix:@"carwallpaper"]) return NO;
+    NSString *rest = [base substringFromIndex:[@"CARWallpaper" length]];
+    NSArray<NSString *> *parts = [rest componentsSeparatedByString:@"-"];
+    if (parts.count < 3) return NO;
+    NSInteger version = parts.lastObject.integerValue;
+    if (version <= 0) return NO;
+    NSString *appearance = parts[parts.count - 2];
+    if (![appearance.lowercaseString isEqualToString:@"dark"] && ![appearance.lowercaseString isEqualToString:@"light"]) return NO;
+    NSString *group = [[parts subarrayWithRange:NSMakeRange(0, parts.count - 2)] componentsJoinedByString:@"-"];
+    if (!group.length) return NO;
+    if (groupOut) *groupOut = group;
+    if (appearanceOut) *appearanceOut = appearance;
+    if (versionOut) *versionOut = version;
+    return YES;
+}
 static BOOL CCWallpaperName(NSString *name) {
-    static NSRegularExpression *pattern;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ pattern = [NSRegularExpression regularExpressionWithPattern:@"^CARWallpaper[A-Za-z0-9]+-(Dark|Light)-[0-9]+\\.cpbitmap$" options:NSRegularExpressionCaseInsensitive error:nil]; });
-    return [pattern firstMatchInString:name options:0 range:NSMakeRange(0, name.length)] != nil;
+    return CCWallpaperParseName(name, NULL, NULL, NULL);
 }
 
 // A new Dark/Light sibling may be created beside an existing cache file.
@@ -658,29 +677,30 @@ static NSDictionary *CCSlotNameRecords(void) {
 }
 // Twelve names already seen in this container: six colours, each with Dark and Light, one suffix.
 static NSArray<NSString *> *CCValidSlotNames(NSArray *names) {
-    if (names.count != 12) return nil;
-    NSMutableSet *groups = NSMutableSet.new;
+    if (names.count < 2) return nil;
     NSMutableSet *slots = NSMutableSet.new;
     NSMutableSet *versions = NSMutableSet.new;
     NSMutableSet *unique = NSMutableSet.new;
+    NSMutableDictionary<NSString *, NSMutableSet<NSString *> *> *appearances = NSMutableDictionary.new;
     for (NSString *name in names) {
-        if (![name isKindOfClass:NSString.class] || !CCWallpaperName(name) || [unique containsObject:name]) return nil;
+        if (![name isKindOfClass:NSString.class] || [unique containsObject:name]) return nil;
         [unique addObject:name];
+        NSString *group = nil, *appearance = nil;
+        NSInteger version = 0;
+        if (!CCWallpaperParseName(name, &group, &appearance, &version)) return nil;
         NSString *slot = CCWallpaperSlot(name);
         if (!slot || [slots containsObject:slot]) return nil;
         [slots addObject:slot];
-        NSString *body = [slot substringFromIndex:[@"CARWallpaper" length]];
-        NSRange split = [body rangeOfString:@"-" options:NSBackwardsSearch];
-        if (split.location == NSNotFound) return nil;
-        NSString *group = [body substringToIndex:split.location];
-        NSString *mode = [body substringFromIndex:NSMaxRange(split)];
-        if (!group.length || ![@[@"Dark", @"Light"] containsObject:mode]) return nil;
-        [groups addObject:group];
-        NSInteger version = [[name stringByDeletingPathExtension] componentsSeparatedByString:@"-"].lastObject.integerValue;
-        if (version <= 0) return nil;
+        NSString *key = group.lowercaseString;
+        NSMutableSet *seen = appearances[key] ?: [NSMutableSet set];
+        [seen addObject:appearance.lowercaseString];
+        appearances[key] = seen;
         [versions addObject:@(version)];
     }
-    if (groups.count != 6 || slots.count != 12 || versions.count != 1) return nil;
+    // What this check guards is a half-covered set, not a fixed 6 groups / 12 files:
+    // every group the cache actually has must carry both appearances, one version.
+    for (NSMutableSet *seen in appearances.allValues) if (seen.count < 2) return nil;
+    if (versions.count != 1) return nil;
     return [unique.allObjects sortedArrayUsingSelector:@selector(compare:)];
 }
 static void CCRememberSlotNames(NSString *root, NSArray<NSString *> *names) {
