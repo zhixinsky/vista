@@ -46,6 +46,18 @@ final class CacheRecoveryTests: XCTestCase {
     func testExistingNewSystemVersionSuppressesOldVersionRestore() {
         XCTAssertEqual(plan([path("Blue-Light")], present: [path("Blue-Light", version: 17)])["paths"] as? [String], [])
     }
+    func testRecoveryKeepsExactNamesForUnnumberedAndDarkOnlyCaches() {
+        let unnumbered = directory + "/CARWallpaper2022ColorDynamic-Light.cpbitmap"
+        let darkOnly = path("2024OchreDynamic-Dark", version: 11)
+        XCTAssertEqual(Set(plan([unnumbered, darkOnly])["paths"] as? [String] ?? []), [unnumbered, darkOnly])
+    }
+    func testLiveSuffixSelectsMatchingBackupAndSkipsStaleGroups() {
+        let matching = path("Black-Light", version: 14)
+        let oldVariant = path("Black-Light")
+        let oldGroup = path("Hero-Dark")
+        let present = path("Black-Dark", version: 14)
+        XCTAssertEqual(plan([matching, oldVariant, oldGroup], present: [present])["paths"] as? [String], [matching])
+    }
     func testAmbiguousOldRecordsAreNotChosenArbitrarily() {
         let result = plan([path("Blue-Light"), path("Blue-Light", version: 17), path("Blue-Dark")])
         XCTAssertEqual(result["paths"] as? [String], [path("Blue-Dark")])
