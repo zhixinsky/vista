@@ -317,11 +317,10 @@ struct CarPlaySelfCheckView: View {
         let exportContent = reportContent
             .background(Color(uiColor: .systemGroupedBackground))
             .foregroundStyle(.primary).tint(cyan)
-            .environment(\.accessibilityReduceMotion, true)
             .environmentObject(model)
             .preferredColorScheme(.light)
         let controller = UIHostingController(rootView: exportContent)
-        controller.view.backgroundColor = .systemGroupedBackground
+        controller.view.backgroundColor = UIColor.systemGroupedBackground
         let width = max(UIScreen.main.bounds.width, 320)
         let fitting = controller.sizeThatFits(in: CGSize(
             width: width, height: CGFloat.greatestFiniteMagnitude
