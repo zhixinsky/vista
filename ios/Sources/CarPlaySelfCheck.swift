@@ -193,7 +193,7 @@ struct CarPlaySelfCheckView: View {
                     VStack(spacing: 0) {
                         row("设备信息", detail: deviceDescription, good: true)
                         row("CarVista 版本", detail: model.appVersion, good: true)
-                        row("iOS 系统", detail: "iOS \(UIDevice.current.systemVersion)", good: nil)
+                        row("iOS 系统", detail: "iOS \(UIDevice.current.systemVersion)", good: supported)
                         row("App 兼容性", detail: "支持 \(CarPlayCompatibility.appSupportSummary)", good: true)
                         if supported {
                             if !model.worseQueryAvailable {
