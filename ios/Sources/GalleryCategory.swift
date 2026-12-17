@@ -337,16 +337,18 @@ struct SeriesGalleryView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(visibleGroups) { group in
+                            let isSelected = selected?.id == group.id
                             Button { selectedID = group.id } label: {
                                 Text(group.title)
-                                    .font(.caption.weight(selected?.id == group.id ? .semibold : .regular))
+                                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                                    .foregroundStyle(isSelected ? Color.white : Color.primary)
                                     .lineLimit(1)
-                                    .padding(.horizontal, 10)
+                                    .padding(.horizontal, 12)
                                     .frame(minHeight: 32)
-                                    .background(selected?.id == group.id ? Color.accentColor.opacity(0.14) : Color.clear, in: Capsule())
+                                    .background(isSelected ? Color.accentColor : Color(uiColor: .tertiarySystemFill), in: Capsule())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityAddTraits(selected?.id == group.id ? .isSelected : [])
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                             .id(group.id)
                         }
                     }.padding(.leading, 12)

@@ -31,6 +31,7 @@ struct UploadedSeries: Decodable, Identifiable {
 }
 
 struct UserSeriesView: View {
+    private static let titleLimit = 12
     let creationParentID: String?
     @Environment(\.dismiss) private var dismiss
     @State private var page = Page.series
@@ -78,8 +79,23 @@ struct UserSeriesView: View {
         var id: String { asset.id }
     }
 
+    private var titleLength: Int {
+        title.trimmingCharacters(in: .whitespacesAndNewlines).reduce(0) { length, character in
+            length + (character.unicodeScalars.allSatisfy(\.isASCII) ? 1 : 2)
+        }
+    }
+
+    private var existingTitle: String? {
+        guard case .edit(let id) = page else { return nil }
+        return series.first { $0.id == id }?.title
+    }
+
+    private var titleExceedsLimit: Bool {
+        titleLength > Self.titleLimit && title.trimmingCharacters(in: .whitespacesAndNewlines) != existingTitle
+    }
+
     private var hasDetails: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        titleLength > 0 && !titleExceedsLimit &&
         !author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -202,15 +218,19 @@ struct UserSeriesView: View {
     }
 
     private var metadataFields: some View {
-        Section("系列资料") {
+        Section {
             TextField("系列名称", text: $title)
-                .onCompatibleChange(of: title) { _, value in
-                    if value.count > 60 { title = String(value.prefix(60)) }
-                }
             TextField("作者署名", text: $author)
                 .onCompatibleChange(of: author) { _, value in
                     if value.count > 40 { author = String(value.prefix(40)) }
                 }
+        } header: {
+            Text("系列资料")
+        } footer: {
+            Text(titleLength > Self.titleLimit && !titleExceedsLimit
+                 ? "原名称可以保留。改名时最多 6 个中文或 12 个英文、数字。"
+                 : "名称最多 6 个中文或 12 个英文、数字（\(titleLength) / \(Self.titleLimit)）。")
+                .foregroundStyle(titleExceedsLimit ? Color.red : Color.secondary)
         }
     }
 
