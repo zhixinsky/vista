@@ -182,9 +182,10 @@ struct ComposeWallpaperView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     Button { openShared?() } label: {
-                        HStack {
-                            Text("精选壁纸").font(.headline)
-                            Spacer()
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("精选壁纸").font(.headline).fixedSize(horizontal: true, vertical: false)
+                            Text("车友裁剪调色后分享").font(.caption).foregroundStyle(.secondary)
+                            Spacer(minLength: 4)
                             Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain).disabled(openShared == nil).accessibilityIdentifier("wallpaper.shared")
@@ -235,9 +236,10 @@ struct ComposeWallpaperView: View {
                 if seriesVisible {
                     VStack(alignment: .leading, spacing: 12) {
                         Button { openSeriesHeader() } label: {
-                            HStack {
-                                Text("系列壁纸").font(.headline)
-                                Spacer()
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text("系列壁纸").font(.headline).fixedSize(horizontal: true, vertical: false)
+                                Text("车友按系列分享").font(.caption).foregroundStyle(.secondary)
+                                Spacer(minLength: 4)
                                 Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                         }.buttonStyle(.plain).disabled(openSeries == nil).accessibilityIdentifier("wallpaper.series")
