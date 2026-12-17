@@ -127,6 +127,23 @@ static NSString *CCWallpaperDirectory(NSString *root) {
     }
     return fixed;
 }
+// Ask the channel for the grant the write path actually uses, not for the
+// containers root above it. iOS clears the wallpaper cache now and then and the
+// deepest folders go with it, so walk up from the remembered cache folder to the
+// first directory that still exists — Library/Caches is the last one a cleared
+// cache leaves behind.
+static NSString *CCHotd0gProbeTarget(void) {
+    NSString *root = [NSUserDefaults.standardUserDefaults stringForKey:@"CCContainer"];
+    if (root.length) {
+        NSString *canonical = CCCanonical(root);
+        NSString *mapped = [canonical stringByAppendingPathComponent:@"Library/Caches/MappedImageCache"];
+        NSString *caches = [canonical stringByAppendingPathComponent:@"Library/Caches"];
+        for (NSString *candidate in @[CCWallpaperDirectory(canonical), mapped, caches, canonical]) {
+            if (CCDirectoryExists(candidate)) return candidate;
+        }
+    }
+    return @"/private/var/mobile/Containers";
+}
 // Recreate only the fixed cache hierarchy in an identity-checked container.
 // Validate top-down so an unavailable parent or symlink is never followed.
 static BOOL CCEnsureWallpaperDirectory(NSString *root, NSString **errorText) {
@@ -404,7 +421,10 @@ static NSString *CCRootForPath(NSString *path);
     if (wq_access_available()) return @"Hotd0g";
     return @"无可用通道";
 }
-+ (NSDictionary *)hotd0gProbe:(BOOL)force { CCSetup(); return wq_hotd0g_probe(force); }
++ (NSDictionary *)hotd0gProbe:(BOOL)force {
+    CCSetup();
+    return wq_hotd0g_probe(CCHotd0gProbeTarget(), force);
+}
 + (NSDictionary *)signingInfo { CCSetup(); return wq_hotd0g_signing(); }
 + (NSString *)hotd0gFailure { CCSetup(); return wq_hotd0g_last_failure(); }
 + (NSString *)logs { return wq_log_text(); }

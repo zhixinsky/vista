@@ -367,7 +367,7 @@ static NSDictionary<NSString *, id> *wq_hotd0g_report(BOOL ok, NSString *stage,
 }
 #endif
 
-NSDictionary<NSString *, id> *wq_hotd0g_probe(BOOL force)
+NSDictionary<NSString *, id> *wq_hotd0g_probe(NSString *path, BOOL force)
 {
     wq_hotd0g_setup();
     NSString *reason = nil;
@@ -416,9 +416,13 @@ NSDictionary<NSString *, id> *wq_hotd0g_probe(BOOL force)
     NSString *detail = raw[@"error"] ?: @"";
     if (ok) {
         // A handshake only proves the daemon is up. One real extension on the
-        // containers root proves the whole chain — including the iCloud Drive
-        // carrier — still grants, which is the thing the write path needs.
-        NSDictionary *grant = hd_grant(@"/private/var/mobile/Containers");
+        // folder the write path touches proves the whole chain — including the
+        // iCloud Drive carrier — still grants, which is what the caller needs.
+        // The caller names that folder: a cleared wallpaper cache can leave only
+        // Library/Caches, and asking for the containers root instead would test
+        // a grant no write ever uses.
+        NSString *target = path.length ? path : @"/private/var/mobile/Containers";
+        NSDictionary *grant = hd_grant(target);
         int64_t handle = [grant[@"handle"] longLongValue];
         ok = [grant[@"ok"] boolValue] && handle > 0;
         if (handle > 0) (void)hd_release(handle);
