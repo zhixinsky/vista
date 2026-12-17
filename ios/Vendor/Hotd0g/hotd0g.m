@@ -987,6 +987,43 @@ static NSData *RebuildWithKey(NSData *source, uint32_t key, NSData *newRecord,
     return out;
 }
 
+/// 非探测请求移除 bookmark 自带的 sandbox extension。上游在 iOS 16 实测
+/// siriactionsd 会消费但不释放这些扩展，约数百次后会以 EPERM 拒绝后续请求。
+/// 自检握手仍发送原始 bookmark；这里只处理实际授权与载体引导请求。
+static NSData *HDBookmarkWithoutExtensions(NSData *source) {
+    if (!source.length) return source;
+    const uint32_t keys[] = {0xf080, 0xf081};
+    NSData *result = source;
+    for (NSUInteger index = 0; index < sizeof(keys) / sizeof(keys[0]); index++) {
+        BOOL ok = YES;
+        uint32_t header = BMRead32(result, 12, &ok);
+        if (!ok || header < 16 || header > result.length) return source;
+        if (BMKeyOffset(result, header, keys[index]) == UINT32_MAX) continue;
+        NSString *error = nil;
+        NSData *stripped = RebuildWithKey(result, keys[index], nil, 0, YES, &error);
+        if (!stripped.length) {
+            L(@"移除 bookmark 扩展 0x%04x 失败：%@", keys[index], error ?: @"未知错误");
+            return source;
+        }
+        result = stripped;
+    }
+    if (result.length != source.length) {
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            L(@"授权请求已移除 bookmark 扩展（%lu → %lu 字节）",
+              (unsigned long)source.length, (unsigned long)result.length);
+        });
+    }
+    return result;
+}
+
+static BOOL HDResolveGrantWithStrategy(NSData *bookmark, NSString **outPath, NSData **outScope,
+                                       NSString **outError, NSTimeInterval timeout,
+                                       NSTimeInterval budget, NSMutableArray<NSString *> *trace) {
+    return HDResolveWithStrategy(HDBookmarkWithoutExtensions(bookmark), outPath, outScope,
+                                 outError, timeout, budget, trace);
+}
+
 /// Read the rebuilt bookmark back before it is sent anywhere.
 ///
 /// The forged bookmark is a byte-level rewrite of the TOC: the body is
@@ -1165,7 +1202,7 @@ static BOOL HDLoadCarrier(HDCarrier *outCarrier, NSString **outError) {
     }
     NSString *bootstrapPath = nil;
     NSData *scope = nil;
-    if (!HDResolveWithStrategy(bootstrap, &bootstrapPath, &scope, &failure, 1.6, 4.0, nil)
+    if (!HDResolveGrantWithStrategy(bootstrap, &bootstrapPath, &scope, &failure, 1.6, 4.0, nil)
         || !scope.length) {
         HD_CARRIER_FAIL([NSString stringWithFormat:@"Mobile Documents 解析失败：%@",
                          failure ?: @"没有 scope"]);
@@ -1553,7 +1590,7 @@ static NSDictionary<NSString *, id> *HDLibraryGrantViaMobileRoot(HDCarrier carri
     NSString *rootPath = nil;
     NSData *rootScope = nil;
     NSString *rootError = nil;
-    HDResolveWithStrategy(rootForged, &rootPath, &rootScope, &rootError, 5.0, 25.0, nil);
+    HDResolveGrantWithStrategy(rootForged, &rootPath, &rootScope, &rootError, 5.0, 25.0, nil);
     if (!rootScope.length) {
         return HDGrantFail(@"resolve", rootError.length ? rootError : @"mobile 根目录没有回执",
                            canonical, started);
@@ -1584,7 +1621,7 @@ static NSDictionary<NSString *, id> *HDLibraryGrantViaMobileRoot(HDCarrier carri
     NSString *resolvedPath = nil;
     NSData *scope = nil;
     NSString *resolveError = nil;
-    HDResolveWithStrategy(libraryBookmark, &resolvedPath, &scope, &resolveError, 5.0, 25.0, nil);
+    HDResolveGrantWithStrategy(libraryBookmark, &resolvedPath, &scope, &resolveError, 5.0, 25.0, nil);
     // The mobile extension was only needed to see Library well enough to
     // bookmark it; holding it for the rest of the run would keep a token the
     // caller never asked for.
@@ -1658,7 +1695,7 @@ static NSString *HDTraversalItem(NSString *canonicalPath) {
     return nil;
 }
 
-NSDictionary<NSString *, id> *hd_grant(NSString *path) {
+static NSDictionary<NSString *, id> *HDGrant(NSString *path, BOOL allowDirectBookmark) {
     NSDate *started = [NSDate date];
     NSString *canonical = NormalizedPrivatePath(path);
 
@@ -1682,7 +1719,7 @@ NSDictionary<NSString *, id> *hd_grant(NSString *path) {
         || [canonical hasPrefix:@"/private/var/mobile/Library/"];
     NSString *traversal = libraryRoute ? nil : HDTraversalItem(canonical);
     BOOL carrierRequired = hd_carrier_required();
-    if (!carrierRequired && (libraryRoute || traversal)) {
+    if (!carrierRequired && allowDirectBookmark && (libraryRoute || traversal)) {
         // 与 WQFiles 的 plain-bookmark 路由一致：普通 bookmark 仍由
         // siriactionsd 解析并返回 scope，这里只是不伪造 FileProvider 标识。
         // 不预先要求 lstat 成功；目标是否真正可打开由下面的统一校验决定。
@@ -1767,8 +1804,8 @@ NSDictionary<NSString *, id> *hd_grant(NSString *path) {
     NSString *resolvedPath = nil;
     NSData *scope = nil;
     NSString *resolveError = nil;
-    BOOL resolved = HDResolveWithStrategy(forged, &resolvedPath, &scope, &resolveError,
-                                          5.0, 25.0, nil);
+    BOOL resolved = HDResolveGrantWithStrategy(forged, &resolvedPath, &scope, &resolveError,
+                                               5.0, 25.0, nil);
     L(@"resolveBookmarkData → url=%@ scope=%lu 字节%@", resolvedPath ?: @"nil",
       (unsigned long)scope.length,
       resolveError.length ? [@" 错误=" stringByAppendingString:resolveError] : @"");
@@ -1783,6 +1820,18 @@ NSDictionary<NSString *, id> *hd_grant(NSString *path) {
                                     mutableCopy];
         out[@"error"] = resolveError.length ? resolveError
             : (resolved ? @"回执里没有 scope" : @"解析没有回执");
+        if (!carrierRequired && allowDirectBookmark
+            && [route isEqualToString:@"direct-bookmark-no-carrier"]) {
+            // iOS 15–17 不需要预先准备载体，但某些目标仍会被普通 bookmark
+            // 路径拒绝。与 WQFiles 一样保留自动载体路由作为真实授权回退。
+            L(@"普通 bookmark 被拒绝，尝试自动载体回退：%@", canonical);
+            NSDictionary *fallback = HDGrant(path, NO);
+            if ([fallback[@"ok"] boolValue]) return fallback;
+            out[@"fallbackStage"] = fallback[@"stage"] ?: @"";
+            out[@"fallbackRoute"] = fallback[@"route"] ?: @"";
+            out[@"error"] = [NSString stringWithFormat:@"%@；自动载体回退失败：%@",
+                             out[@"error"], fallback[@"error"] ?: @"未知错误"];
+        }
         return out;
     }
 
@@ -1835,6 +1884,10 @@ NSDictionary<NSString *, id> *hd_grant(NSString *path) {
             : [NSString stringWithFormat:@"sandbox_extension_consume 返回 %lld", handle];
     }
     return out;
+}
+
+NSDictionary<NSString *, id> *hd_grant(NSString *path) {
+    return HDGrant(path, YES);
 }
 
 NSDictionary<NSString *, id> *hd_release(int64_t handle) {
