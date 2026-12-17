@@ -172,7 +172,7 @@ struct ServerWallpaperGalleryView: View {
                 if let problem { Text(problem).font(.footnote).foregroundStyle(.secondary) }
                 if loading && items.isEmpty { ProgressView("正在加载…") }
                 if !loading && items.isEmpty && problem == nil {
-                    ContentUnavailableView("暂无壁纸", systemImage: "photo")
+                    CompatibleEmptyState("暂无壁纸", systemImage: "photo")
                 }
                 if category.kind == "stock" {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 16) {
@@ -312,7 +312,7 @@ struct SeriesGalleryView: View {
                         if let problem { Text(problem).font(.footnote).foregroundStyle(.secondary) }
                         if loading && groups.isEmpty { ProgressView("正在加载…") }
                         if !loading && visibleGroups.isEmpty && problem == nil {
-                            ContentUnavailableView("还没有系列", systemImage: "rectangle.stack", description: Text("在后台上传文件夹后，每个子文件夹会显示在这里。"))
+                            CompatibleEmptyState("还没有系列", systemImage: "rectangle.stack", description: Text("在后台上传文件夹后，每个子文件夹会显示在这里。"))
                         }
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 16) {
                             ForEach(visibleGroups) { group in
@@ -340,7 +340,7 @@ struct SeriesGalleryView: View {
             }
         }
         .task(id: category.id) { await reload() }
-        .onChange(of: focusGroupID) { _, _ in applyFocus() }
+        .onCompatibleChange(of: focusGroupID) { _, _ in applyFocus() }
     }
 
     private func reload() async {

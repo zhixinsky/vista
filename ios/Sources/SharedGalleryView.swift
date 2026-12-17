@@ -184,8 +184,8 @@ struct SharedWallpaperGalleryView: View {
         }
         .sheet(item: $previewItem, onDismiss: { Task { await reload() } }) { item in
             SharedWallpaperPreview(item: item, use: use)
-                .presentationDetents([.fraction(0.75), .large])
-                .presentationDragIndicator(.visible)
+                .compatibleDetents([.fraction(0.75), .large])
+                .compatibleDragIndicator()
         }
         .sheet(item: $commentItem, onDismiss: { Task { await reload() } }) { item in
             ShareCommentsView(item: item)
@@ -254,7 +254,7 @@ private struct SharedWallpaperPreview: View {
     private var bodyText: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        NavigationStack {
+        CompatibleNavigation {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     RemoteWallpaperPreview(url: item.previewURL)
@@ -286,8 +286,7 @@ private struct SharedWallpaperPreview: View {
                         Text(commentNote).font(.footnote).foregroundStyle(.secondary)
                         Button("重新加载评论") { Task { await loadComments(reset: true) } }.disabled(commentsLoading || sending)
                     }
-                    TextField("写下你的评论…", text: $draft, axis: .vertical)
-                        .lineLimit(2...4).padding(12)
+                    CompatibleMultilineField("写下你的评论…", text: $draft, lines: 2...4).padding(12)
                         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                         .disabled(sending)
                     HStack {
@@ -302,7 +301,7 @@ private struct SharedWallpaperPreview: View {
             .toolbar { Button("关闭") { dismiss() }.disabled(loading || sending) }
             .interactiveDismissDisabled(loading || sending)
             .task { await loadComments(reset: true) }
-            .onChange(of: draft) { _, _ in draftID = UUID() }
+            .onCompatibleChange(of: draft) { _, _ in draftID = UUID() }
         }
     }
     private func selectWallpaper() async {
@@ -387,7 +386,7 @@ struct ShareCommentsView: View {
     private var bodyText: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        NavigationStack {
+        CompatibleNavigation {
             List {
                 Section {
                     if comments.isEmpty && !loading && note.isEmpty {
@@ -425,8 +424,7 @@ struct ShareCommentsView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.disabled(sending) } }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
-                    TextField("写下你的评论…", text: $draft, axis: .vertical)
-                        .lineLimit(1...4)
+                    CompatibleMultilineField("写下你的评论…", text: $draft, lines: 1...4)
                         .padding(.horizontal, 16).padding(.vertical, 10)
                         .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
                         .disabled(sending)
@@ -441,10 +439,10 @@ struct ShareCommentsView: View {
             }
             .task { await load(reset: true) }
             .refreshable { await load(reset: true) }
-            .onChange(of: draft) { _, _ in draftID = UUID() }
+            .onCompatibleChange(of: draft) { _, _ in draftID = UUID() }
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .compatibleDetents([.medium, .large])
+        .compatibleDragIndicator()
         .interactiveDismissDisabled(sending)
     }
 
@@ -494,11 +492,11 @@ struct ShareWallpaperForm: View {
     @State private var sending = false
     @State private var note = ""
     var body: some View {
-        NavigationStack {
+        CompatibleNavigation {
             Form {
                 Section("作者") { TextField("作者，可以留空", text: $author) }
                 Section("壁纸名称") { TextField("给壁纸起个名字", text: $title) }
-                Section("介绍") { TextField("介绍一下这张壁纸，可以留空", text: $intro, axis: .vertical).lineLimit(3...6) }
+                Section("介绍") { CompatibleMultilineField("介绍一下这张壁纸，可以留空", text: $intro, lines: 3...6) }
                 if !note.isEmpty { Text(note).foregroundStyle(.red) }
             }.disabled(sending)
             .navigationTitle("分享壁纸").navigationBarTitleDisplayMode(.inline)
@@ -517,6 +515,6 @@ struct ShareWallpaperForm: View {
                 }
             }
             .onAppear { if title.isEmpty { title = collection.title } }
-        }.presentationDetents([.medium, .large]).interactiveDismissDisabled(sending)
+        }.compatibleDetents([.medium, .large]).interactiveDismissDisabled(sending)
     }
 }

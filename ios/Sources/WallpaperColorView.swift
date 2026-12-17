@@ -63,9 +63,9 @@ struct WallpaperColorView: View {
                     previewPanel.frame(maxWidth: .infinity, maxHeight: .infinity)
                     controlsPanel.frame(width: 310)
                 }
-                .onChange(of: adjustment) { _, value in save(value) }
+                .onCompatibleChange(of: adjustment) { _, value in save(value) }
             } else {
-                NavigationStack {
+                CompatibleNavigation {
                     VStack(spacing: 0) {
                         previewPanel
                         Divider()
@@ -83,7 +83,7 @@ struct WallpaperColorView: View {
                 }
             }
         }
-        .onChange(of: resetToken) { _, _ in resetAll() }
+        .onCompatibleChange(of: resetToken) { _, _ in resetAll() }
         .onAppear {
             if selectedSection == .region && adjustment.leftEdge == nil {
                 var edge = savedEdge
@@ -139,7 +139,7 @@ struct WallpaperColorView: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("color.sectionPicker")
-                .onChange(of: selectedSection) { _, section in
+                .onCompatibleChange(of: selectedSection) { _, section in
                     switch section {
                     case .region:
                         if adjustment.leftEdge == nil {
@@ -192,7 +192,7 @@ struct WallpaperColorView: View {
                                 }
                             }.padding(.top, 8)
                         }
-                        .onChange(of: showRegionMore) { _, expanded in
+                        .onCompatibleChange(of: showRegionMore) { _, expanded in
                             guard expanded, adjustment.leftEdge != nil else { return }
                             if adjustment.leftEdge?.advanced == nil {
                                 var grade = savedAdvanced
@@ -350,7 +350,7 @@ struct WallpaperColorView: View {
         guard let original else { return }
         let color = adjustment
         do {
-            try await Task.sleep(for: .milliseconds(60))
+            try await Task.sleep(nanoseconds: 60_000_000)
             let image = try await Task.detached { try WallpaperRenderer.colorCorrect(original, adjustment: color) }.value
             try Task.checkCancellation()
             corrected = image

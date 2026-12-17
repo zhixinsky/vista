@@ -143,7 +143,7 @@ struct CommonsWallpaperGalleryView: View {
                     }
                 }
                 Toggle("超宽原图（别克大联屏）", isOn: $ultrawide)
-                    .onChange(of: ultrawide) { _, _ in load(reset: true) }
+                    .onCompatibleChange(of: ultrawide) { _, _ in load(reset: true) }
                 if ultrawide {
                     Text("筛选宽度 ≥ 2560 像素、宽高比 ≥ 3.5:1 的原图。别克预设仅适用于 6008×934 原图，其他尺寸请使用自由裁剪。")
                         .font(.caption).foregroundStyle(.secondary)
@@ -183,8 +183,8 @@ struct CommonsWallpaperGalleryView: View {
                 selection = nil
                 use(pick)
             }
-            .presentationDetents([.medium])
-            .presentationDragIndicator(.visible)
+            .compatibleDetents([.medium])
+            .compatibleDragIndicator()
         }
     }
 
@@ -241,7 +241,7 @@ private struct CommonsPhotoDetail: View {
     @State private var failed = false
 
     var body: some View {
-        NavigationStack {
+        CompatibleNavigation {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     RemoteWallpaperPreview(url: photo.thumbnail)

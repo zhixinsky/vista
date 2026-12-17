@@ -57,7 +57,7 @@ struct CanvasHomeView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            NavigationStack {
+            CompatibleNavigation {
                 ComposeWallpaperView(
                     galleryImport: $galleryImport,
                     isVisible: tab == .wallpaper,
@@ -81,7 +81,7 @@ struct CanvasHomeView: View {
             }
             .tabItem { Label("壁纸", systemImage: "photo.on.rectangle") }.tag(Tab.wallpaper)
 
-            NavigationStack {
+            CompatibleNavigation {
                 WallpaperGalleryView(use: { pick in
                     galleryImport = GalleryImport(data: pick.data, source: pick.source, assetID: pick.assetID)
                     tab = .wallpaper
@@ -89,10 +89,10 @@ struct CanvasHomeView: View {
             }
             .tabItem { Label("图库", systemImage: "photo.stack") }.tag(Tab.gallery)
 
-            NavigationStack { CanvasHistoryView() }
+            CompatibleNavigation { CanvasHistoryView() }
                 .tabItem { Label("我的壁纸", systemImage: "photo.stack") }.tag(Tab.history)
 
-            NavigationStack { CanvasSettingsView() }
+            CompatibleNavigation { CanvasSettingsView() }
                 .tabItem { Label("设置", systemImage: "gearshape") }.tag(Tab.settings)
         }
         .tint(CanvasTheme.accent)
@@ -159,10 +159,10 @@ struct CanvasHistoryView: View {
                 ForEach(HistoryShareFilter.allCases) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented)
             if model.collections.isEmpty {
-                ContentUnavailableView("还没有保存的壁纸", systemImage: "photo.stack", description: Text("到“壁纸”选择图片，保存后就会出现在这里。"))
+                CompatibleEmptyState("还没有保存的壁纸", systemImage: "photo.stack", description: Text("到“壁纸”选择图片，保存后就会出现在这里。"))
             }
             if !model.collections.isEmpty && visibleCollections.isEmpty {
-                ContentUnavailableView(shareFilter == .shared ? "还没有已共享的壁纸" : "没有未共享的壁纸", systemImage: "photo.stack")
+                CompatibleEmptyState(shareFilter == .shared ? "还没有已共享的壁纸" : "没有未共享的壁纸", systemImage: "photo.stack")
             }
             ForEach(visibleCollections) { collection in
                 let shared = collection.entries.contains { sharedIDs.contains($0.id.uuidString) }
@@ -196,7 +196,7 @@ struct CanvasHistoryView: View {
                 .swipeActions { Button("删除", role: .destructive) { remove = collection }.disabled(model.busy) }
             }
         }
-            .navigationDestination(isPresented: Binding(
+            .compatibleDestination(isPresented: Binding(
                 get: { detailTarget != nil },
                 set: { if !$0 { detailTarget = nil; codeStatusRevision += 1 } }
             )) {
@@ -212,7 +212,7 @@ struct CanvasHistoryView: View {
             }
             .onAppear { codeStatusRevision += 1 }
             .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in codeStatusRevision += 1 }
-            .navigationTitle("我的壁纸").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
+            .navigationTitle("我的壁纸").navigationBarTitleDisplayMode(.inline).compatibleNavigationBarVisible()
             .toolbar {
                 Menu {
                     Button { showCache = true } label: { Label("壁纸缓存", systemImage: "folder") }
@@ -222,7 +222,7 @@ struct CanvasHistoryView: View {
                 } label: { Label("壁纸工具", systemImage: "ellipsis.circle") }
                     .accessibilityIdentifier("history.tools")
             }
-            .navigationDestination(isPresented: $showCache) { CacheBrowserView() }
+            .compatibleDestination(isPresented: $showCache) { CacheBrowserView() }
             .alert("输入分享码", isPresented: $enteringCode) {
                 TextField("粘贴分享码", text: $shareCodeInput).textInputAutocapitalization(.characters).autocorrectionDisabled()
                 Button("查询") { lookupCode() }
@@ -253,7 +253,7 @@ struct CanvasHistoryView: View {
                                 model.importSharedCode(code, manifest: manifest) { importResult = $0 }
                             }.disabled(model.busy)
                         }
-                    }.presentationDetents([.medium])
+                    }.compatibleDetents([.medium])
                 }
             }
             .confirmationDialog("清空所有本地壁纸记录？已应用的车机壁纸和恢复备份会保留。", isPresented: $clear, titleVisibility: .visible) {
@@ -263,13 +263,12 @@ struct CanvasHistoryView: View {
                 Button("删除记录", role: .destructive) { if let remove { model.deleteHistory(remove.entries) }; remove = nil }
             }
             .sheet(item: $shareTarget) { collection in
-                NavigationStack {
+                CompatibleNavigation {
                     Form {
                         Section("作者") { TextField("作者，可以留空", text: $shareAuthor) }
                         Section("壁纸名称") { TextField("壁纸名称", text: $shareTitle) }
                         Section {
-                            TextField("写一段介绍，可以留空", text: $shareText, axis: .vertical)
-                                .lineLimit(3...6)
+                            CompatibleMultilineField("写一段介绍，可以留空", text: $shareText, lines: 3...6)
                         } footer: {
                             Text("介绍会显示在图库的精选壁纸里。")
                         }
@@ -287,7 +286,7 @@ struct CanvasHistoryView: View {
                         }
                     }
                 }
-                .presentationDetents([.medium])
+                .compatibleDetents([.medium])
             }
     }
 
@@ -395,13 +394,13 @@ struct WallpaperDetailView: View {
                         }
                         if let codeNote { Text(codeNote).font(.footnote).foregroundStyle(.secondary) }
                         if let dashboard = collection.entries.first(where: { $0.mode == "车机" }) {
-                            ShareLink(item: dashboard.originalImage) { Label("分享车机整屏图片", systemImage: "photo") }
+                            CompatibleShareButton(item: dashboard.originalImage) { Label("分享车机整屏图片", systemImage: "photo") }
                         }
                         Button { name = collection.title; renaming = true } label: { Label("重命名", systemImage: "pencil") }.disabled(model.busy)
                     }
                     Section { Button("删除记录", role: .destructive) { deleting = true }.disabled(model.busy) }
                 }
-            } else { ContentUnavailableView("记录已删除", systemImage: "photo") }
+            } else { CompatibleEmptyState("记录已删除", systemImage: "photo") }
         }.navigationTitle("壁纸详情").navigationBarTitleDisplayMode(.inline)
             .overlay {
                 if showShareCode || confirmRevokeCode {
@@ -458,9 +457,9 @@ struct WallpaperDetailView: View {
                     prepareShare(collection, shared: shared)
                 }
             }
-            .sheet(isPresented: $applying) { if let collection { NavigationStack { ApplyWallpaperView(entries: collection.entries) } } }
+            .sheet(isPresented: $applying) { if let collection { CompatibleNavigation { ApplyWallpaperView(entries: collection.entries) } } }
             .sheet(isPresented: $shareDraft) {
-                NavigationStack {
+                CompatibleNavigation {
                     Form {
                         GalleryShareFields(author: $shareAuthor, title: $shareTitle, description: $shareText)
                         if editingShare {
@@ -497,7 +496,7 @@ struct WallpaperDetailView: View {
                     }
                     .interactiveDismissDisabled(sharing)
                 }
-                .presentationDetents([.medium])
+                .compatibleDetents([.medium])
             }
             .alert("重命名", isPresented: $renaming) {
                 TextField("壁纸名称", text: $name)
@@ -716,7 +715,7 @@ struct ApplyWallpaperView: View {
             .modifier(CarPlayRestartPrompt(isPresented: $showRestart, controller: restartController,
                                           message: restartMessage))
             .sheet(item: $confirmation, onDismiss: applyConfirmedReplacement) { replacement in
-                NavigationStack {
+                CompatibleNavigation {
                     List {
                         let mode = replacement.targets.first?.mode
                         if let entry = entries.first(where: { $0.mode == mode }) ?? entries.first,
@@ -982,8 +981,8 @@ struct CacheBrowserView: View {
                 }
             }
             Section { NavigationLink { BackupsView() } label: { Label("备份与恢复", systemImage: "arrow.uturn.backward") } }
-        }.navigationTitle("CarPlay 壁纸缓存").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
-            .navigationDestination(isPresented: Binding(
+        }.navigationTitle("CarPlay 壁纸缓存").navigationBarTitleDisplayMode(.inline).compatibleNavigationBarVisible()
+            .compatibleDestination(isPresented: Binding(
                 get: { previewTarget != nil },
                 set: { if !$0 { previewTarget = nil } }
             )) {
@@ -1042,8 +1041,7 @@ private struct GalleryShareFields: View {
         Section("作者") { TextField("作者，可以留空", text: $author) }
         Section("壁纸名称") { TextField("壁纸名称", text: $title) }
         Section {
-            TextField("写一段介绍，可以留空", text: $description, axis: .vertical)
-                .lineLimit(3...6)
+            CompatibleMultilineField("写一段介绍，可以留空", text: $description, lines: 3...6)
         } footer: {
             Text("介绍会显示在图库的共享分类里。")
         }
@@ -1070,7 +1068,7 @@ private struct CacheDetailView: View {
             Section {
                 if let preview { Image(uiImage: preview).resizable().scaledToFit() }
                 else if loading { ProgressView("载入预览…") }
-                else { ContentUnavailableView("暂时无法预览", systemImage: "photo") }
+                else { CompatibleEmptyState("暂时无法预览", systemImage: "photo") }
                 Text("\(target.mode) · \(target.width) × \(target.height)")
             }
             Section {
@@ -1092,7 +1090,7 @@ private struct CacheDetailView: View {
         }.navigationTitle("缓存预览").navigationBarTitleDisplayMode(.inline)
             .task { preview = await Task.detached { CCEngine.preview(target.id) }.value; loading = false }
             .sheet(isPresented: $showShare) {
-                NavigationStack {
+                CompatibleNavigation {
                     Form {
                         GalleryShareFields(author: $shareAuthor, title: $shareTitle, description: $shareDescription)
                             .disabled(sharing)
@@ -1113,7 +1111,7 @@ private struct CacheDetailView: View {
                     }
                     .interactiveDismissDisabled(sharing)
                 }
-                .presentationDetents([.medium])
+                .compatibleDetents([.medium])
             }
     }
 
@@ -1142,7 +1140,7 @@ struct CanvasGuideView: View {
         ("选择目标并应用", "点“应用到 CarPlay”即可生成文件并选择替换目标，原文件会自动备份。我的壁纸在底部菜单，壁纸缓存在“我的壁纸”右上角菜单里。"),
         ("重启 CarPlay", "替换完成后，在弹窗中点“重启”，再连接车机确认壁纸。若仍显示旧图，请重启 iPhone。需要还原时，可打开“备份与恢复”。")]
     var body: some View {
-        NavigationStack {
+        CompatibleNavigation {
             List {
                 Section("只需四步") {
                     ForEach(Array(steps.enumerated()), id: \.offset) { index, item in
@@ -1194,7 +1192,7 @@ struct CanvasSettingsView: View {
                 Text("CarVista 错误日志及诊断信息会发送到服务端，用于改进兼容性和优化。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-        }.navigationTitle("设置").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
+        }.navigationTitle("设置").navigationBarTitleDisplayMode(.inline).compatibleNavigationBarVisible()
             .sheet(isPresented: $guide) { CanvasGuideView() }
     }
 

@@ -120,17 +120,17 @@ struct AppUpdateView: View {
     var body: some View {
         List {
             Section {
-                LabeledContent("当前版本", value: currentVersion)
-                LabeledContent("更新服务", value: "CarVista V2")
+                CompatibleValueRow("当前版本", value: currentVersion)
+                CompatibleValueRow("更新服务", value: "CarVista V2")
                 Toggle("接收测试版更新", isOn: $updates.includeBeta)
                     .disabled(updates.checking || updates.required)
-                    .onChange(of: updates.includeBeta) { _, _ in Task { await updates.check() } }
+                    .onCompatibleChange(of: updates.includeBeta) { _, _ in Task { await updates.check() } }
             }
             if let release = updates.release {
                 Section(updates.required ? "此版本需要更新" : "发现新版本") {
-                    LabeledContent("新版本", value: release.version)
-                    LabeledContent("系统要求", value: "iOS \(release.min_ios) 及以上")
-                    LabeledContent("安装包", value: ByteCountFormatter.string(fromByteCount: release.bytes, countStyle: .file))
+                    CompatibleValueRow("新版本", value: release.version)
+                    CompatibleValueRow("系统要求", value: "iOS \(release.min_ios) 及以上")
+                    CompatibleValueRow("安装包", value: ByteCountFormatter.string(fromByteCount: release.bytes, countStyle: .file))
                     if !release.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text(release.notes)
                             .font(.footnote)

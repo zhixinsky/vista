@@ -13,7 +13,7 @@ struct WallpaperRefreshButton: View {
             Label(compact ? "重启" : "重启 CarPlay", systemImage: "arrow.clockwise")
                 .fixedSize(horizontal: true, vertical: false)
         }
-        .disabled(model.busy || controller.active)
+        .disabled(!model.supportsCarPlaySystem || model.busy || controller.active)
         .accessibilityLabel("重启 CarPlay")
         .accessibilityIdentifier("wallpaper.refresh")
         .modifier(CarPlayRestartPrompt(isPresented: $showing, controller: controller))
@@ -47,7 +47,7 @@ struct CarPlayRestartPrompt: ViewModifier {
                     .accessibilityHidden(true)
             }
         }
-        .onChange(of: phase) { _, value in
+        .onCompatibleChange(of: phase) { _, value in
             if value != .active, controller.active { controller.stop() }
         }
         .onDisappear {

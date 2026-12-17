@@ -55,9 +55,15 @@ struct CarPlayStatusCard: View {
             statusRow(icon: "photo.on.rectangle.angled", title: "壁纸缓存", value: cacheValue,
                       detail: cacheDetail,
                       tint: (model.homeCacheSummary?.wallpaperCount ?? 0) > 0 ? .green : .orange)
-            ViewThatFits(in: .horizontal) {
-                actions(compact: false)
-                actions(compact: true)
+            Group {
+                if #available(iOS 16, *) {
+                    ViewThatFits(in: .horizontal) {
+                        actions(compact: false)
+                        actions(compact: true)
+                    }
+                } else {
+                    actions(compact: true)
+                }
             }
             .font(.subheadline)
             .padding(.top, 14)
@@ -164,7 +170,7 @@ struct CarPlaySelfCheckView: View {
         return probe["ok"] as? Bool == true
     }
     var body: some View {
-        NavigationStack {
+        CompatibleNavigation {
             ScrollView {
                 VStack(spacing: 22) {
                     CarPlayRadarHeader(scanning: model.selfChecking, ready: ready, checked: checked,

@@ -81,7 +81,7 @@ struct WallpaperAdjustmentView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        CompatibleNavigation {
             Group {
                 if colorEditing, crop != nil {
                     WallpaperColorView(photo: croppedPhoto, embedded: true, resetToken: colorResetToken) { color = $0 }
@@ -165,7 +165,7 @@ struct WallpaperAdjustmentView: View {
                         .pickerStyle(.segmented)
                         .frame(width: 150)
                         .disabled(crop == nil)
-                        .onChange(of: colorEditing) { _, _ in showsRatios = false }
+                        .onCompatibleChange(of: colorEditing) { _, _ in showsRatios = false }
                     }
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -188,7 +188,7 @@ struct WallpaperAdjustmentView: View {
                     }.disabled(crop == nil)
                 }
             }
-            .onChange(of: zoom) { previous, current in
+            .onCompatibleChange(of: zoom) { previous, current in
                 if current == 1 {
                     center = CGPoint(x: 0.5, y: 0.5)
                 } else if previous == 1 {

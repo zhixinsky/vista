@@ -42,7 +42,7 @@ struct BuickWallpaperGalleryView: View {
         }
         .task { await catalog.refresh() }
         .sheet(item: $selection) { wallpaper in
-            NavigationStack {
+            CompatibleNavigation {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         CatalogWallpaperPreview(item: wallpaper)
@@ -59,8 +59,8 @@ struct BuickWallpaperGalleryView: View {
                 .toolbar { Button("关闭") { selection = nil }.disabled(loading) }
                 .interactiveDismissDisabled(loading)
             }
-            .presentationDetents([.medium])
-            .presentationDragIndicator(.visible)
+            .compatibleDetents([.medium])
+            .compatibleDragIndicator()
         }
     }
 

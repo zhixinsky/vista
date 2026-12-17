@@ -50,7 +50,7 @@ struct WallpaperBackgroundRecoveryView: View {
                 .padding(.vertical, 6)
             }
             Section {
-                LabeledContent("后台 App 刷新", value: refreshStatusText)
+                CompatibleValueRow("后台 App 刷新", value: refreshStatusText)
                 if readFailed {
                     Text("暂时无法读取本机日志").foregroundStyle(.secondary)
                 } else {

@@ -435,7 +435,7 @@ private final class WallpaperConnectionRecovery {
     private let log = WallpaperRecoveryLog.shared
     private var observers: [NSObjectProtocol] = []
     private var connectedSources: Set<String> = []
-    private var lastConnectionCheck: ContinuousClock.Instant?
+    private var lastConnectionCheck: TimeInterval?
     private var recheck: Task<Void, Never>?
     private var recheckID: UUID?
 
@@ -496,26 +496,25 @@ private final class WallpaperConnectionRecovery {
             return
         }
         guard connectedSources.insert(source).inserted else { return }
-        let clock = ContinuousClock()
-        let now = clock.now
-        if let lastConnectionCheck, lastConnectionCheck.duration(to: now) < .seconds(60) { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let lastConnectionCheck, now - lastConnectionCheck < 60 { return }
         lastConnectionCheck = now
         cancelRecheck(code: "connection_replaced")
         WallpaperBackgroundRecovery.shared.scheduleIfEligible()
 
         let followUpID = UUID()
-        let deadline = now.advanced(by: .seconds(60))
+        let deadline = now + 60
         let due = Date().addingTimeInterval(60)
         recheckID = followUpID
         log.record(.init(.connection, .requested, runID: followUpID, earliest: due))
         runCheck(id: UUID(), code: "connection_check")
         recheck = Task {
-            do { try await clock.sleep(until: deadline, tolerance: nil) }
+            do { try await Task.sleep(nanoseconds: 60_000_000_000) }
             catch { return }
             guard self.recheckID == followUpID else { return }
             self.recheck = nil
             self.recheckID = nil
-            if deadline.duration(to: clock.now) > .seconds(120) {
+            if ProcessInfo.processInfo.systemUptime - deadline > 120 {
                 self.log.record(.init(.connection, .deferred, runID: followUpID, code: "recheck_missed"))
                 return
             }

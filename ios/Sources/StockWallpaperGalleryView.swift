@@ -89,8 +89,8 @@ struct StockWallpaperGalleryView: View {
                 selection = nil
                 use(pick)
             }
-            .presentationDetents([.medium])
-            .presentationDragIndicator(.visible)
+            .compatibleDetents([.medium])
+            .compatibleDragIndicator()
         }
     }
 
@@ -117,7 +117,7 @@ private struct StockWallpaperDetail: View {
     @State private var failed = false
 
     var body: some View {
-        NavigationStack {
+        CompatibleNavigation {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     RemoteWallpaperPreview(url: item.originalURL)

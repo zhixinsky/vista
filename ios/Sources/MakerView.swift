@@ -13,7 +13,7 @@ struct ComposeWallpaperView: View {
     private let openSeries: ((GalleryCategory) -> Void)?
     private let openSeriesGroup: ((GalleryCategory, SeriesHomeEntry) -> Void)?
     @State private var photos: [MakerPhoto] = []
-    @State private var selection: PhotosPickerItem?
+    @State private var selection: CompatiblePhoto?
     @State private var current = 0
     @State private var loading = false
     @State private var adjusting = false
@@ -119,7 +119,7 @@ struct ComposeWallpaperView: View {
                         let shared = generated[photo.id]?.contains { sharedHistory.split(separator: "|").contains(Substring($0.id.uuidString)) } ?? false
                         VStack(spacing: 6) {
                             HStack(spacing: 6) {
-                                PhotosPicker(selection: $selection, matching: .images) {
+                                CompatiblePhotoPicker(selection: $selection) {
                                     Text("更换壁纸").font(.system(size: 15, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity)
                                 }.buttonStyle(.borderedProminent).disabled(locked).accessibilityIdentifier("maker.select")
                                     .accessibilityLabel("更换壁纸")
@@ -164,7 +164,7 @@ struct ComposeWallpaperView: View {
                         .controlSize(.small)
                     } else {
                         HStack(spacing: 6) {
-                            PhotosPicker(selection: $selection, matching: .images) {
+                            CompatiblePhotoPicker(selection: $selection) {
                                 Label("相册", systemImage: "photo.badge.plus").frame(maxWidth: .infinity)
                             }.buttonStyle(.borderedProminent).disabled(locked).accessibilityIdentifier("maker.select")
                                 .accessibilityLabel("相册")
@@ -272,12 +272,12 @@ struct ComposeWallpaperView: View {
                 CarPlayStatusCard()
             }.padding(20).frame(maxWidth: 680).frame(maxWidth: .infinity)
         }.background(Color(uiColor: .systemGroupedBackground)).tint(CanvasTheme.accent)
-            .navigationTitle("壁纸").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
+            .navigationTitle("壁纸").navigationBarTitleDisplayMode(.inline).compatibleNavigationBarVisible()
             .onAppear {
                 initialize()
                 if canLoadHome { model.refreshHomeCarPlayStatus() }
             }
-            .onChange(of: isVisible) { _, visible in
+            .onCompatibleChange(of: isVisible) { _, visible in
                 if visible, scenePhase == .active { model.refreshHomeCarPlayStatus() }
             }
             .task(id: canLoadHome ? sharedRevision : nil) {
@@ -302,7 +302,7 @@ struct ComposeWallpaperView: View {
                 }.modifier(CropLandscapeLayout(session: cropOrientation)) }
             }
             .sheet(isPresented: $applying) {
-                if let photo, let entries = generated[photo.id] { NavigationStack { ApplyWallpaperView(entries: entries) } }
+                if let photo, let entries = generated[photo.id] { CompatibleNavigation { ApplyWallpaperView(entries: entries) } }
             }
             .sheet(item: $shareCollection) { collection in
                 ShareWallpaperForm(collection: collection)
@@ -343,7 +343,7 @@ struct ComposeWallpaperView: View {
     private func importGallerySelection() async {
         guard let request = galleryImport else { return }
         while locked {
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
         }
         loading = true
         problem = nil
@@ -509,7 +509,7 @@ struct ComposeWallpaperView: View {
         problem = nil
         defer { loading = false; selection = nil }
         do {
-            guard let data = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadCorruptFile) }
+            guard let data = try await item.loadData() else { throw CocoaError(.fileReadCorruptFile) }
             try Task.checkCancellation()
             var incoming = try await Task.detached(priority: .userInitiated) { try MakerDraft.importPhoto(data: data) }.value
             incoming.sourceName = "相册照片"

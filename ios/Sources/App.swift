@@ -12,7 +12,7 @@ struct DiagnosticsView: View {
     @State private var message: String?
 
     var body: some View {
-        NavigationStack {
+        CompatibleNavigation {
             List {
                 Section("当前能力") {
                     Text("此版本只读扫描用户选定的目录或导出的缓存副本。尚未接入系统容器访问后端，不能直接读取或修改 CarPlay 系统缓存。")
@@ -31,7 +31,7 @@ struct DiagnosticsView: View {
                     Section("结果") {
                         Text(report.status)
                         Text("\(report.files.count) 个文件，\(report.errors.count) 个错误")
-                        if let exportURL { ShareLink("导出 JSON 报告", item: exportURL) }
+                        if let exportURL { CompatibleShareButton("导出 JSON 报告", item: exportURL) }
                         ForEach(Array(report.errors.prefix(20).enumerated()), id: \.offset) { _, error in Text(error) }
                     }
                     Section("壁纸候选文件（最多显示 100 项）") {

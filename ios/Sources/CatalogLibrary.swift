@@ -65,7 +65,7 @@ enum ServiceGate {
 
     static func join(_ path: String) -> URL {
         path.split(separator: "/").reduce(baseURL) { url, part in
-            url.appending(path: String(part))
+            url.appendingPathComponent(String(part))
         }
     }
 }

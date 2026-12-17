@@ -30,7 +30,7 @@ struct CarVistaApp: App {
                     }
                 ))
                 .environmentObject(model)
-                .onChange(of: scenePhase, initial: true) { _, phase in
+                .onCompatibleChange(of: scenePhase, initial: true) { _, phase in
                     if phase == .active {
                         WallpaperBackgroundRecovery.shared.scheduleIfEligible()
                         model.maintainCacheSilently()
@@ -49,14 +49,14 @@ struct CarVistaApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: PendingCarPlayRecoveryRestart.didChange)) { _ in
                     offerPendingRecoveryRestart()
                 }
-                .onChange(of: model.busy) { _, busy in
+                .onCompatibleChange(of: model.busy) { _, busy in
                     if !busy { offerPendingRecoveryRestart() }
                 }
-                .onChange(of: showRecoveryRestart) { _, showing in
+                .onCompatibleChange(of: showRecoveryRestart) { _, showing in
                     if !showing { offerPendingRecoveryRestart() }
                 }
                 .sheet(isPresented: $updates.showPrompt, onDismiss: offerPendingRecoveryRestart) {
-                    NavigationStack { AppUpdateView(prompted: true) }
+                    CompatibleNavigation { AppUpdateView(prompted: true) }
                 }
         }
     }
@@ -199,7 +199,7 @@ final class WorkshopModel: ObservableObject {
     var worseQueryAvailable: Bool { hasAppGroup && CCEngine.worseQuerySupported() }
     var hasAccessBackend: Bool { supportsCarPlaySystem && CCEngine.accessAvailable() }
     var accessPreparationMessage: String {
-        guard supportsCarPlaySystem else { return CarPlayCompatibility.supportSummary + "。" }
+        guard supportsCarPlaySystem else { return "CarPlay 壁纸替换和补回需要 iOS 17.0 或更高版本。" }
         if hasAppGroup && !CCEngine.worseQuerySupported() {
             return "App Group 已声明，但当前系统不再支持 worse_query；写入会走 Hotd0g，请确认设备已登录 iCloud Drive。"
         }
@@ -242,9 +242,12 @@ final class WorkshopModel: ObservableObject {
         let failure = selfCheckResult?["hotd0gFailure"] as? String ?? ""
         return failure.isEmpty ? nil : failure
     }
-    var accessChannelName: String { worseQueryAvailable ? "worse_query" : "Hotd0g" }
+    var accessChannelName: String {
+        guard supportsCarPlaySystem else { return "当前系统不支持" }
+        return worseQueryAvailable ? "worse_query" : "Hotd0g"
+    }
     var accessChannelDetail: String {
-        guard supportsCarPlaySystem else { return CarPlayCompatibility.supportSummary + "。" }
+        guard supportsCarPlaySystem else { return accessPreparationMessage }
         if worseQueryAvailable { return "已声明 App Group，写入通过 worse_query 取得沙盒授权。" }
         let staleGroup = hasAppGroup ? "App Group 已声明，但当前系统不支持 worse_query；" : ""
         guard let report = hotd0gReport else { return staleGroup + "正在探测 Hotd0g 通道…" }
@@ -414,7 +417,7 @@ final class WorkshopModel: ObservableObject {
 
     func maintainCacheSilently() {
         // Share the mutation queue with scan/apply/restore without blocking the UI.
-        guard !cacheMaintenanceQueued, !selfChecking else { return }
+        guard supportsCarPlaySystem, !cacheMaintenanceQueued, !selfChecking else { return }
         if let lastCacheMaintenance, Date().timeIntervalSince(lastCacheMaintenance) < 30 { return }
         cacheMaintenanceQueued = true
         let runID = UUID()
@@ -940,7 +943,7 @@ struct WorkshopView: View {
     @State private var deepScan = false
     var body: some View {
         TabView {
-            NavigationStack {
+            CompatibleNavigation {
                 List {
                     Section {
                         Label("CarVista", systemImage: "car.side.fill").font(.title2.bold())
@@ -980,9 +983,9 @@ struct WorkshopView: View {
                     Button("开始完整扫描") { model.scan(deep: true) }
                 }
             }.tabItem { Label("壁纸", systemImage: "photo") }
-            NavigationStack { HistoryView() }.tabItem { Label("历史", systemImage: "clock") }
-            NavigationStack { BackupsView() }.tabItem { Label("恢复", systemImage: "arrow.uturn.backward") }
-            NavigationStack { HelpView() }.tabItem { Label("说明", systemImage: "info.circle") }
+            CompatibleNavigation { HistoryView() }.tabItem { Label("历史", systemImage: "clock") }
+            CompatibleNavigation { BackupsView() }.tabItem { Label("恢复", systemImage: "arrow.uturn.backward") }
+            CompatibleNavigation { HelpView() }.tabItem { Label("说明", systemImage: "info.circle") }
         }.tint(.teal)
     }
 }
@@ -990,7 +993,7 @@ struct WorkshopView: View {
 struct EditorView: View {
     @EnvironmentObject var model: WorkshopModel
     let target: WallpaperTarget
-    @State private var selection: PhotosPickerItem?
+    @State private var selection: CompatiblePhoto?
     @State private var source: UIImage?
     @State private var zoom = 1.0
     @State private var x = 0.5
@@ -1013,7 +1016,7 @@ struct EditorView: View {
         Form {
             Section("目标") { Text(target.name); Text("\(target.mode) · \(target.width) × \(target.height)") }
             Section("选图与裁剪") {
-                PhotosPicker(selection: $selection, matching: .images) { Label("从相册选择图片", systemImage: "photo.on.rectangle") }
+                CompatiblePhotoPicker(selection: $selection) { Label("从相册选择图片", systemImage: "photo.on.rectangle") }
                     .disabled(model.busy || loading)
                 if loading { ProgressView("载入图片…") }
                 if let source {
@@ -1033,7 +1036,7 @@ struct EditorView: View {
                     guard let image = rendered else { return }
                     model.save(image: image, target: target) { saved = $0 }
                 }.disabled(source == nil || model.busy)
-                if let saved { ShareLink("导出 CPBitmap", item: saved.bitmap) }
+                if let saved { CompatibleShareButton("导出 CPBitmap", item: saved.bitmap) }
             }.disabled(model.busy)
             Section("应用") {
                 Text("只替换上面选中的一个文件。写入前自动备份，完成后校验；另一种外观需单独操作。")
@@ -1043,14 +1046,14 @@ struct EditorView: View {
             }
         }
         .navigationTitle("编辑\(target.mode)壁纸")
-        .onChange(of: zoom) { _, _ in saved = nil }
-        .onChange(of: x) { _, _ in saved = nil }
-        .onChange(of: y) { _, _ in saved = nil }
+        .onCompatibleChange(of: zoom) { _, _ in saved = nil }
+        .onCompatibleChange(of: x) { _, _ in saved = nil }
+        .onCompatibleChange(of: y) { _, _ in saved = nil }
         .task(id: selection) {
             guard let selection else { return }
             loading = true; saved = nil; error = nil
             do {
-                guard let data = try await selection.loadTransferable(type: Data.self),
+                guard let data = try await selection.loadData(),
                       let imageSource = CGImageSourceCreateWithData(data as CFData, nil),
                       let cg = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, [
                         kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -1078,13 +1081,13 @@ struct HistoryView: View {
                     if let image = UIImage(contentsOfFile: entry.preview.path) { Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 140) }
                     Text("\(entry.mode) · \(entry.width) × \(entry.height)")
                     Text(entry.created, style: .date).font(.caption)
-                    ShareLink("导出 CPBitmap", item: entry.bitmap)
+                    CompatibleShareButton("导出 CPBitmap", item: entry.bitmap)
                     Button("选择目标并应用") { pending = entry }.disabled(model.busy)
                 }
             }
         }.navigationTitle("壁纸历史")
         .sheet(item: $pending) { entry in
-            NavigationStack {
+            CompatibleNavigation {
                 List {
                     Text("请选择相同尺寸的缓存文件。点击后自动备份并替换。")
                     ForEach(model.targets.filter { $0.width == entry.width && $0.height == entry.height }) { target in
@@ -1138,8 +1141,8 @@ struct HelpView: View {
     var body: some View {
         List {
             Section {
-                LabeledContent("系统", value: "iOS \(UIDevice.current.systemVersion)")
-                LabeledContent("CarVista", value: model.appVersion)
+                CompatibleValueRow("系统", value: "iOS \(UIDevice.current.systemVersion)")
+                CompatibleValueRow("CarVista", value: model.appVersion)
                 diagnosticRow("签名容器", result: model.appGroupStatus)
                 diagnosticRow("App Group", result: model.group.isEmpty ? "未提供" : model.group)
                 diagnosticRow("最近查找", result: model.lastScanSummary ?? "本次启动尚未查找")
@@ -1168,7 +1171,7 @@ struct HelpView: View {
                 .disabled(model.busy)
 
                 if case .ready(let url) = model.diagnosticReport {
-                    ShareLink(item: url) { Label("导出报告", systemImage: "square.and.arrow.up") }
+                    CompatibleShareButton(item: url) { Label("导出报告", systemImage: "square.and.arrow.up") }
                 } else {
                     Button {} label: { Label("导出报告", systemImage: "square.and.arrow.up") }
                         .disabled(true)
@@ -1184,7 +1187,7 @@ struct HelpView: View {
                 Link("WQFiles / kolbicz", destination: URL(string: "https://github.com/kolbicz/WQFiles")!)
                 Link("worse_query / forcequitOS", destination: URL(string: "https://github.com/forcequitOS/worse_query")!)
                 Text("GPL-3.0-or-later。访问模块版权属于原作者。")
-                if let license = Bundle.main.url(forResource: "LICENSE", withExtension: nil) { ShareLink("查看 / 导出 GPL 许可证", item: license) }
+                if let license = Bundle.main.url(forResource: "LICENSE", withExtension: nil) { CompatibleShareButton("查看 / 导出 GPL 许可证", item: license) }
             }
         }
         .navigationTitle("检查与诊断")
@@ -1724,4 +1727,4 @@ private enum NetworkCheck {
         }
     }
 }
-         
+

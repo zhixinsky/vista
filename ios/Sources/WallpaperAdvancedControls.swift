@@ -253,7 +253,7 @@ private struct SeamCurveEditor: View {
                     .disabled(selected == 0 || selected >= ordered.count - 1 || ordered.count <= 2)
             }
         }
-        .onChange(of: ordered.count) { _, count in selected = min(selected, max(0, count - 1)) }
+        .onCompatibleChange(of: ordered.count) { _, count in selected = min(selected, max(0, count - 1)) }
     }
 
     private func plotRect(_ size: CGSize) -> CGRect {

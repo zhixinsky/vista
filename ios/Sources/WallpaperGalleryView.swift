@@ -121,15 +121,15 @@ struct WallpaperGalleryView: View {
     var body: some View {
         Group {
             if visibleSources.isEmpty {
-                ContentUnavailableView("暂无分类", systemImage: "rectangle.stack")
+                CompatibleEmptyState("暂无分类", systemImage: "rectangle.stack")
             } else {
                 galleryPages
             }
         }
         .navigationTitle("图库")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbarBackground(Color(uiColor: .systemBackground), for: .navigationBar)
+        .compatibleNavigationBarVisible()
+        .compatibleNavigationBarBackground(Color(uiColor: .systemBackground))
         .background(GalleryNavigationBarLineHider())
         .onAppear {
             galleryVisible = true
@@ -140,10 +140,10 @@ struct WallpaperGalleryView: View {
             guard galleryVisible, scenePhase == .active else { return }
             while !Task.isCancelled {
                 await refreshCategories()
-                do { try await Task.sleep(for: .seconds(10)) } catch { break }
+                do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { break }
             }
         }
-        .onChange(of: model.photoDownloadUnlocked) { _, _ in
+        .onCompatibleChange(of: model.photoDownloadUnlocked) { _, _ in
             if !visibleSources.contains(source) { source = visibleSources.first ?? .stock }
         }
     }
@@ -173,7 +173,7 @@ struct WallpaperGalleryView: View {
                 }
                 .background(.background)
                 .onAppear { proxy.scrollTo(source, anchor: .center) }
-                .onChange(of: source) { _, value in
+                .onCompatibleChange(of: source) { _, value in
                     withAnimation { proxy.scrollTo(value, anchor: .center) }
                 }
             }
@@ -263,8 +263,8 @@ private struct BingWallpaperGalleryView: View {
                 selection = nil
                 use(pick)
             }
-            .presentationDetents([.medium])
-            .presentationDragIndicator(.visible)
+            .compatibleDetents([.medium])
+            .compatibleDragIndicator()
         }
     }
 
@@ -318,7 +318,7 @@ private struct BingWallpaperDetail: View {
     @State private var failed = false
 
     var body: some View {
-        NavigationStack {
+        CompatibleNavigation {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     RemoteWallpaperPreview(url: item.imageURL())
@@ -395,7 +395,7 @@ struct GalleryImage: View {
             guard let url, image == nil else { return }
             var loaded = await CatalogLibrary.cachedImage(url)
             if loaded == nil {
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
                 loaded = await CatalogLibrary.cachedImage(url)
             }
             guard !Task.isCancelled else { return }
