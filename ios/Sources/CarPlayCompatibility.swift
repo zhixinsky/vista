@@ -10,7 +10,12 @@ import Foundation
 ///  * 27.3 and later: worse_query no longer answers, so Hotd0g is the channel and
 ///    the runtime probe decides instead of a version number.
 enum CarPlayCompatibility {
-    static let supportSummary = "支持 iOS 17.0 及以上"
+    static var appSupportSummary: String {
+        let minimum = Bundle.main.object(forInfoDictionaryKey: "MinimumOSVersion") as? String ?? "15.0"
+        return "iOS \(minimum) 及以上"
+    }
+    static let wallpaperSupportRequirement = "CarPlay 壁纸替换、补回和重启需要 iOS 17.0 或更高版本。"
+    static let olderSystemFeatures = "当前系统可浏览、制作、保存和导出壁纸。"
     static let supportDetails = "iOS 17.0–18.x 通过 Hotd0g 通道写入；iOS 26.0–27.2.x 在带 App Group 时优先 worse_query，其余情况与 27.3 及更晚版本都走 Hotd0g。Hotd0g 不设版本上限，是否可用以自检的运行时探测为准。"
 
     /// Lower bound 17.0 (the Hotd0g channel's published floor). No upper bound:

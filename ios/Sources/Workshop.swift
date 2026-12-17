@@ -199,7 +199,7 @@ final class WorkshopModel: ObservableObject {
     var worseQueryAvailable: Bool { hasAppGroup && CCEngine.worseQuerySupported() }
     var hasAccessBackend: Bool { supportsCarPlaySystem && CCEngine.accessAvailable() }
     var accessPreparationMessage: String {
-        guard supportsCarPlaySystem else { return "CarPlay 壁纸替换和补回需要 iOS 17.0 或更高版本。" }
+        guard supportsCarPlaySystem else { return CarPlayCompatibility.wallpaperSupportRequirement }
         if hasAppGroup && !CCEngine.worseQuerySupported() {
             return "App Group 已声明，但当前系统不再支持 worse_query；写入会走 Hotd0g，请确认设备已登录 iCloud Drive。"
         }
@@ -948,7 +948,8 @@ struct WorkshopView: View {
                     Section {
                         Label("CarVista", systemImage: "car.side.fill").font(.title2.bold())
                         Text("自定义你的车机壁纸").foregroundStyle(.secondary)
-                        Text(CarPlayCompatibility.supportSummary).font(.caption).font(.caption)
+                        Text("App 支持 \(CarPlayCompatibility.appSupportSummary)").font(.caption)
+                        Text(CarPlayCompatibility.wallpaperSupportRequirement).font(.caption).foregroundStyle(.secondary)
                     }
                     Section("缓存与连接") {
                         Text(model.message).textSelection(.enabled)
@@ -1082,7 +1083,9 @@ struct HistoryView: View {
                     Text("\(entry.mode) · \(entry.width) × \(entry.height)")
                     Text(entry.created, style: .date).font(.caption)
                     CompatibleShareButton("导出 CPBitmap", item: entry.bitmap)
-                    Button("选择目标并应用") { pending = entry }.disabled(model.busy)
+                    if model.supportsCarPlaySystem {
+                        Button("选择目标并应用") { pending = entry }.disabled(model.busy)
+                    }
                 }
             }
         }.navigationTitle("壁纸历史")
@@ -1109,9 +1112,10 @@ struct BackupsView: View {
     var body: some View {
         List {
             Section {
-                Button("清空壁纸缓存", role: .destructive) { clearing = true }.disabled(model.busy)
+                Button("清空壁纸缓存", role: .destructive) { clearing = true }
+                    .disabled(model.busy || !model.supportsCarPlaySystem)
             } footer: {
-                Text("清空后，请到车机依次设定 6 张壁纸，让系统重新生成缓存。")
+                Text(model.supportsCarPlaySystem ? "清空后，请到车机依次设定 6 张壁纸，让系统重新生成缓存。" : model.accessPreparationMessage)
             }
             if model.busy { ProgressView(model.message) } else { Text(model.message).font(.footnote) }
             Section("应用前备份") {

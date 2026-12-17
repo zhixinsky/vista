@@ -377,7 +377,13 @@ struct WallpaperDetailView: View {
                         if collection.first.preservePixels == true { Text("原尺寸直接写入").font(.caption).foregroundStyle(.secondary) }
                     }
                     Section {
-                        Button { applying = true } label: { Label("应用到 CarPlay 壁纸", systemImage: "car.side.fill").font(.headline) }.disabled(model.busy)
+                        if model.supportsCarPlaySystem {
+                            Button { applying = true } label: {
+                                Label("应用到 CarPlay 壁纸", systemImage: "car.side.fill").font(.headline)
+                            }.disabled(model.busy)
+                        } else {
+                            Text(model.accessPreparationMessage).font(.footnote).foregroundStyle(.secondary)
+                        }
                         let shared = collection.entries.contains { sharedHistory.split(separator: "|").contains(Substring($0.id.uuidString)) }
                         Button {
                             prepareShare(collection, shared: shared)
@@ -1133,6 +1139,7 @@ private struct CacheDetailView: View {
 }
 
 struct CanvasGuideView: View {
+    @EnvironmentObject private var model: WorkshopModel
     @Environment(\.dismiss) private var dismiss
     private let steps = [
         ("生成车机壁纸缓存", "停车后，在车机 CarPlay 的“设置 → 壁纸”中切换几张内置图片壁纸。不同系统的排列可能不同。"),
@@ -1142,8 +1149,18 @@ struct CanvasGuideView: View {
     var body: some View {
         CompatibleNavigation {
             List {
-                Section("只需四步") {
-                    ForEach(Array(steps.enumerated()), id: \.offset) { index, item in
+                if !model.supportsCarPlaySystem {
+                    Section("当前系统") {
+                        Text(CarPlayCompatibility.olderSystemFeatures)
+                        Text(CarPlayCompatibility.wallpaperSupportRequirement).foregroundStyle(.secondary)
+                    }
+                }
+                Section(model.supportsCarPlaySystem ? "CarPlay 壁纸使用步骤" : "制作与导出") {
+                    let visibleSteps = model.supportsCarPlaySystem ? steps : [
+                        steps[1],
+                        ("保存或导出", "完成裁剪和制作后，在“我的壁纸”查看、分享或导出。")
+                    ]
+                    ForEach(Array(visibleSteps.enumerated()), id: \.offset) { index, item in
                         HStack(alignment: .top, spacing: 15) {
                             Text("\(index + 1)").font(.title3.bold()).foregroundStyle(CanvasTheme.accent)
                                 .frame(width: 38, height: 42).background(CanvasTheme.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
@@ -1225,18 +1242,22 @@ private struct SupportedVersionsView: View {
     @State private var failed = false
     var body: some View {
         List {
+            Section("App 安装与使用") {
+                versionRow(CarPlayCompatibility.appSupportSummary, note: "CarVista")
+                versionRow("iOS 15–16", note: "浏览、制作、保存和导出")
+            }
             Section {
-                versionRow("iOS 17.0–18.7.x", note: "Hotd0g")
+                versionRow("iOS 17.0–18.x", note: "Hotd0g")
                 versionRow("iOS 26.0–27.2.x", note: "App Group（worse_query）或 Hotd0g")
                 versionRow("iOS 27.3 及以上", note: "Hotd0g（运行时探测）")
             } header: {
-                Text("支持范围")
+                Text("CarPlay 壁纸操作")
             } footer: {
                 Text(CarPlayCompatibility.supportDetails)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            Section("已有成功记录") {
+            Section("CarPlay 壁纸应用成功记录") {
                 if !versions.isEmpty {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 8)], alignment: .leading, spacing: 8) {
                         ForEach(versions, id: \.self) { version in

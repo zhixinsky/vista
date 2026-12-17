@@ -20,6 +20,7 @@ struct CarPlayStatusCard: View {
         return verdict ? .green : .orange
     }
     private var cacheValue: String {
+        guard model.supportsCarPlaySystem else { return "当前系统不检测" }
         if model.selfChecking || !model.homeCacheCheckFinished { return "检索中" }
         guard let summary = model.homeCacheSummary, summary.wallpaperCount > 0 else { return "未检索到" }
         return "\(summary.wallpaperCount) 张 · \(summary.colorCount) 种颜色"
@@ -173,31 +174,42 @@ struct CarPlaySelfCheckView: View {
         CompatibleNavigation {
             ScrollView {
                 VStack(spacing: 22) {
-                    CarPlayRadarHeader(scanning: model.selfChecking, ready: ready, checked: checked,
-                                       hasPreviousCheck: model.lastSelfCheckDate != nil)
-                        .padding(.top, 12)
+                    if supported {
+                        CarPlayRadarHeader(scanning: model.selfChecking, ready: ready, checked: checked,
+                                           hasPreviousCheck: model.lastSelfCheckDate != nil)
+                            .padding(.top, 12)
+                    }
                     VStack(spacing: 0) {
                         row("设备信息", detail: deviceDescription, good: true)
                         row("CarVista 版本", detail: model.appVersion, good: true)
-                        row("运行环境", detail: environmentIssue ?? "文件共享与就地打开已开启", good: environmentIssue == nil)
-                        row("系统兼容性", detail: "iOS \(UIDevice.current.systemVersion)", good: supported)
-                        row("写入通道", detail: model.accessChannelStatus, good: accessChannelGood)
-                        if checked, let failure = model.hotd0gFailureDetail {
-                            // The stage names the step that refused: carrier means
-                            // the FileProvider bookmark is missing, resolve means
-                            // the daemon answered but handed back no scope.
-                            row("最近授权失败", detail: failure, good: false)
+                        row("iOS 系统", detail: "iOS \(UIDevice.current.systemVersion)", good: nil)
+                        row("App 兼容性", detail: "支持 \(CarPlayCompatibility.appSupportSummary)", good: true)
+                        if supported {
+                            row("运行环境", detail: environmentIssue ?? "文件共享与就地打开已开启", good: environmentIssue == nil)
+                            row("CarPlay 壁纸操作", detail: "当前系统可检测写入通道", good: true)
+                            row("写入通道", detail: model.accessChannelStatus, good: accessChannelGood)
+                            if checked, let failure = model.hotd0gFailureDetail {
+                                // The stage names the step that refused: carrier means
+                                // the FileProvider bookmark is missing, resolve means
+                                // the daemon answered but handed back no scope.
+                                row("最近授权失败", detail: failure, good: false)
+                            }
+                            if !model.worseQueryAvailable {
+                                row("签名匹配", detail: model.signingStatus, good: model.signingMatches,
+                                    copy: model.signingMatches == true ? nil : model.signingSuggestedBundleID)
+                            }
+                            row("实际访问权限", detail: accessDetail, good: checked ? readable : nil)
+                            row("CarPlay 容器", detail: checked ? model.root.isEmpty ? "未定位，请重新检测" : "已定位并确认身份" : "等待检索", good: checked ? !model.root.isEmpty : nil)
+                            row("壁纸缓存", detail: cacheDetail,
+                                good: checked ? model.hasRequiredCacheColors : nil)
+                        } else {
+                            row("CarPlay 壁纸操作", detail: model.accessPreparationMessage, good: false)
+                            row("写入通道", detail: "未检测", good: nil)
+                            row("壁纸缓存", detail: "未检测", good: nil)
+                            row("可用功能", detail: CarPlayCompatibility.olderSystemFeatures, good: true)
                         }
-                        if !model.worseQueryAvailable {
-                            row("签名匹配", detail: model.signingStatus, good: model.signingMatches,
-                                copy: model.signingMatches == true ? nil : model.signingSuggestedBundleID)
-                        }
-                        row("实际访问权限", detail: accessDetail, good: checked ? readable : nil)
-                        row("CarPlay 容器", detail: checked ? model.root.isEmpty ? "未定位，请重新检测" : "已定位并确认身份" : "等待检索", good: checked ? !model.root.isEmpty : nil)
-                        row("壁纸缓存", detail: cacheDetail,
-                            good: checked ? model.hasRequiredCacheColors : nil)
                     }.background(Color.white, in: RoundedRectangle(cornerRadius: 20))
-                    if checked && !ready && !model.hasRequiredCacheColors {
+                    if supported && checked && !ready && !model.hasRequiredCacheColors {
                         VStack(alignment: .leading, spacing: 10) {
                             Label("下一步", systemImage: "arrow.right.circle").font(.headline)
                             Text((result["message"] as? String).flatMap { result["ok"] as? Bool == false ? $0 : nil } ?? (!model.hasAccessBackend ? model.accessPreparationMessage : "请连接 CarPlay，在车机设置中切换不同颜色的系统壁纸，再返回重新检测。"))
@@ -208,8 +220,10 @@ struct CarPlaySelfCheckView: View {
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(18).background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
                     }
-                    Text("自检检查手机内的访问与文件状态；车机是否显示新壁纸，需要连接后确认。")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if supported {
+                        Text("自检检查手机内的访问与文件状态；车机是否显示新壁纸，需要连接后确认。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }.padding(20).frame(maxWidth: 680).frame(maxWidth: .infinity)
             }
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
@@ -217,12 +231,14 @@ struct CarPlaySelfCheckView: View {
             .navigationTitle("CarPlay 自检").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("关闭") { dismiss() } }
             .safeAreaInset(edge: .bottom) {
-                HStack {
-                    Button(model.selfChecking ? "正在检测…" : "重新检测") { start() }
-                        .buttonStyle(.borderedProminent).disabled(model.busy || model.selfChecking)
-                }.padding().frame(maxWidth: .infinity).background(.ultraThinMaterial)
+                if supported {
+                    HStack {
+                        Button(model.selfChecking ? "正在检测…" : "重新检测") { start() }
+                            .buttonStyle(.borderedProminent).disabled(model.busy || model.selfChecking)
+                    }.padding().frame(maxWidth: .infinity).background(.ultraThinMaterial)
+                }
             }
-            .task { start() }
+            .task { if supported { start() } }
             .preferredColorScheme(.light)
         }
     }

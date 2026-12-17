@@ -151,14 +151,18 @@ struct ComposeWallpaperView: View {
                             Button { prepareCurrentWallpaper() } label: {
                                 HStack(spacing: 6) {
                                     Image(systemName: "car.side.fill")
-                                    Text("应用到 CarPlay").lineLimit(1).minimumScaleFactor(0.7)
+                                    Text(model.supportsCarPlaySystem ? "应用到 CarPlay" : "生成并保存壁纸")
+                                        .lineLimit(1).minimumScaleFactor(0.7)
                                 }
                                 .font(.system(size: 15, weight: .medium))
                                 .frame(maxWidth: .infinity, minHeight: 36)
                                 .background(CanvasTheme.accent, in: Capsule())
                                 .foregroundStyle(.white)
                                 .opacity(locked ? 0.5 : 1)
-                            }.buttonStyle(.plain).disabled(locked)
+                            }.buttonStyle(.plain).disabled(locked || (!model.supportsCarPlaySystem && generated[photo.id] != nil))
+                            if !model.supportsCarPlaySystem, generated[photo.id] != nil {
+                                Text("已保存到「我的壁纸」").font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                         .font(.system(size: 13, weight: .medium))
                         .controlSize(.small)
@@ -471,7 +475,7 @@ struct ComposeWallpaperView: View {
     private func prepareCurrentWallpaper() {
         guard let photo, !locked else { return }
         if generated[photo.id] != nil {
-            applying = true
+            applying = model.supportsCarPlaySystem
             return
         }
         problem = nil
@@ -481,7 +485,7 @@ struct ComposeWallpaperView: View {
                 return
             }
             generated[photo.id] = entries
-            applying = true
+            applying = model.supportsCarPlaySystem
         }
     }
     private var cardColor: Color { Color(uiColor: .secondarySystemGroupedBackground) }

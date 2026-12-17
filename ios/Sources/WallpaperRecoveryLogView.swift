@@ -11,6 +11,7 @@ struct WallpaperBackgroundRecoveryView: View {
 
     let appVersion: String
     @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var model: WorkshopModel
     @State private var events: [WallpaperRecoveryEvent] = []
     @State private var readFailed = false
     @State private var exporting = false
@@ -24,71 +25,78 @@ struct WallpaperBackgroundRecoveryView: View {
 
     var body: some View {
         List {
-            Section("为什么需要补回") {
-                Text("iOS 有时会清理 CarPlay 的壁纸缓存，导致已经应用的自定义壁纸丢失。CarVista 会在检查到壁纸缺失时，尝试用已有备份自动补回。")
-                    .font(.subheadline)
-            }
-            Section("两种自动补回方式") {
-                recoveryMethod("打开 App 时补回",
-                               description: "每次打开或返回 CarVista 时，App 会自动检查壁纸。平时经常打开 CarVista，靠这项检查即可。")
-                recoveryMethod("长时间没打开 App 时补回",
-                               description: "iOS 安排后台任务时，CarVista 也会检查并尝试补回。执行时间由 iOS 决定。")
-            }
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("请不要上滑关闭CarVista", systemImage: "exclamationmark.triangle.fill")
-                        .font(.headline)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .foregroundStyle(.primary)
-                        .symbolRenderingMode(.multicolor)
-                        .accessibilityAddTraits(.isHeader)
-                    Text("用完直接回到主屏幕或锁屏即可。在多任务界面上滑划掉 CarVista 后，iOS 可能不会再启动后台任务，壁纸缺失时也可能无法自动补回。如果已经划掉，重新打开一次 CarVista 即可恢复前台检查，并重新安排后台任务。")
+            if model.supportsCarPlaySystem {
+                Section("为什么需要补回") {
+                    Text("iOS 有时会清理 CarPlay 的壁纸缓存，导致已经应用的自定义壁纸丢失。CarVista 会在检查到壁纸缺失时，尝试用已有备份自动补回。")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 6)
-            }
-            Section {
-                CompatibleValueRow("后台 App 刷新", value: refreshStatusText)
-                if readFailed {
-                    Text("暂时无法读取本机日志").foregroundStyle(.secondary)
-                } else {
-                    let lastRun = events.last { $0.source == .background && $0.kind == .started }
-                    let lastRepair = events.last { $0.source == .background && $0.check?.hasRestoredWallpapers == true }
-                    summaryRow("最近后台运行", event: lastRun, empty: "暂无运行记录", showResult: false)
-                    summaryRow("最近后台补回", event: lastRepair, empty: "暂无补回记录", showResult: true)
+                Section("两种自动补回方式") {
+                    recoveryMethod("打开 App 时补回",
+                                   description: "每次打开或返回 CarVista 时，App 会自动检查壁纸。平时经常打开 CarVista，靠这项检查即可。")
+                    recoveryMethod("长时间没打开 App 时补回",
+                                   description: "iOS 安排后台任务时，CarVista 也会检查并尝试补回。执行时间由 iOS 决定。")
                 }
-            } header: {
-                Text("运行状态")
-            } footer: {
-                if refreshStatus == .denied {
-                    Text("请在 iPhone 的「设置 → 通用 → 后台 App 刷新」中开启 CarVista 的后台刷新。")
-                }
-            }
-            Section {
-                if let notificationStatus {
-                    Button {
-                        if notificationStatus == .notDetermined {
-                            requestNotifications()
-                        } else {
-                            let settingsURL: String
-                            if #available(iOS 16, *) {
-                                settingsURL = UIApplication.openNotificationSettingsURLString
-                            } else {
-                                settingsURL = UIApplication.openSettingsURLString
-                            }
-                            if let url = URL(string: settingsURL) { UIApplication.shared.open(url) }
-                        }
-                    } label: {
-                        Label(notificationStatus == .notDetermined ? "开启补回通知" : "管理补回通知", systemImage: "bell")
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("请不要上滑关闭CarVista", systemImage: "exclamationmark.triangle.fill")
+                            .font(.headline)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .foregroundStyle(.primary)
+                            .symbolRenderingMode(.multicolor)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("用完直接回到主屏幕或锁屏即可。在多任务界面上滑划掉 CarVista 后，iOS 可能不会再启动后台任务，壁纸缺失时也可能无法自动补回。如果已经划掉，重新打开一次 CarVista 即可恢复前台检查，并重新安排后台任务。")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                     }
-                    .disabled(requestingNotifications)
+                    .padding(.vertical, 6)
                 }
-            } header: {
-                Text("补回通知")
-            } footer: {
-                Text("后台实际补回壁纸后，可以收到 iPhone 通知。")
+                Section {
+                    CompatibleValueRow("后台 App 刷新", value: refreshStatusText)
+                    if readFailed {
+                        Text("暂时无法读取本机日志").foregroundStyle(.secondary)
+                    } else {
+                        let lastRun = events.last { $0.source == .background && $0.kind == .started }
+                        let lastRepair = events.last { $0.source == .background && $0.check?.hasRestoredWallpapers == true }
+                        summaryRow("最近后台运行", event: lastRun, empty: "暂无运行记录", showResult: false)
+                        summaryRow("最近后台补回", event: lastRepair, empty: "暂无补回记录", showResult: true)
+                    }
+                } header: {
+                    Text("运行状态")
+                } footer: {
+                    if refreshStatus == .denied {
+                        Text("请在 iPhone 的「设置 → 通用 → 后台 App 刷新」中开启 CarVista 的后台刷新。")
+                    }
+                }
+                Section {
+                    if let notificationStatus {
+                        Button {
+                            if notificationStatus == .notDetermined {
+                                requestNotifications()
+                            } else {
+                                let settingsURL: String
+                                if #available(iOS 16, *) {
+                                    settingsURL = UIApplication.openNotificationSettingsURLString
+                                } else {
+                                    settingsURL = UIApplication.openSettingsURLString
+                                }
+                                if let url = URL(string: settingsURL) { UIApplication.shared.open(url) }
+                            }
+                        } label: {
+                            Label(notificationStatus == .notDetermined ? "开启补回通知" : "管理补回通知", systemImage: "bell")
+                        }
+                        .disabled(requestingNotifications)
+                    }
+                } header: {
+                    Text("补回通知")
+                } footer: {
+                    Text("后台实际补回壁纸后，可以收到 iPhone 通知。")
+                }
+            } else {
+                Section("当前系统") {
+                    Text(model.accessPreparationMessage)
+                    Text(CarPlayCompatibility.olderSystemFeatures).foregroundStyle(.secondary)
+                }
             }
             Section {
                 NavigationLink("查看日志") { WallpaperRecoveryTimeline() }
