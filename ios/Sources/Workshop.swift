@@ -247,6 +247,8 @@ final class WorkshopModel: ObservableObject {
     var hotd0gFailureDetail: String? {
         guard !worseQueryAvailable else { return nil }
         let failure = selfCheckResult?["hotd0gFailure"] as? String ?? ""
+        // 容器已定位后，目标缓存不存在是等待车机生成壁纸的正常状态，不再误报为授权失败。
+        if !root.isEmpty, failure.contains("NSCocoaErrorDomain 260") { return nil }
         return failure.isEmpty ? nil : failure
     }
     var accessChannelName: String {
