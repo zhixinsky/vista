@@ -189,27 +189,27 @@ actor ServiceClient {
         return try JSONDecoder().decode(Feed.self, from: data).items
     }
 
-    func uploadSeriesPhoto(_ photo: Data, filename: String, seriesID: String?, parentID: String?,
-                           title: String, author: String, uploadKey: UUID) async throws -> String {
+    func createSeries(parentID: String?, title: String, author: String, uploadKey: UUID) async throws -> String {
         struct Result: Decodable { let id: String }
+        var fields = ["title": title, "author": author, "upload_key": uploadKey.uuidString.lowercased()]
+        if let parentID { fields["parent_id"] = parentID }
+        let body = try JSONEncoder().encode(fields)
+        let data = try await seriesRequest("", method: "POST", body: body, contentType: "application/json")
+        return try JSONDecoder().decode(Result.self, from: data).id
+    }
+
+    func uploadSeriesPhoto(_ photo: Data, filename: String, seriesID: String) async throws {
         let boundary = "CarVista-\(UUID().uuidString)"
         var body = Data()
-        let fields: [String: String]
-        if let seriesID {
-            fields = ["series_id": seriesID]
-        } else {
-            fields = ["parent_id": parentID ?? "", "title": title, "author": author,
-                      "upload_key": uploadKey.uuidString.lowercased()]
-        }
+        let fields = ["series_id": seriesID]
         for (name, value) in fields {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
         }
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n\r\n".utf8))
         body.append(photo)
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
-        let data = try await seriesRequest("/upload", method: "POST", body: body,
-                                           contentType: "multipart/form-data; boundary=\(boundary)")
-        return try JSONDecoder().decode(Result.self, from: data).id
+        _ = try await seriesRequest("/upload", method: "POST", body: body,
+                                    contentType: "multipart/form-data; boundary=\(boundary)")
     }
 
     func renameSeries(_ id: String, title: String, author: String) async throws {

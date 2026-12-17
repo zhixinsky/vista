@@ -21,6 +21,7 @@ struct UploadedSeries: Decodable, Identifiable {
 
 struct UserSeriesView: View {
     let parentID: String?
+    let preferredSeriesID: String?
     @Environment(\.dismiss) private var dismiss
     @State private var series: [UploadedSeries] = []
     @State private var selectedID: String?
@@ -36,8 +37,9 @@ struct UserSeriesView: View {
     @State private var message: String?
     @State private var deletion: Deletion?
 
-    init(parentID: String? = nil) {
+    init(parentID: String? = nil, preferredSeriesID: String? = nil) {
         self.parentID = parentID
+        self.preferredSeriesID = preferredSeriesID
     }
 
     private struct Deletion {
@@ -60,7 +62,7 @@ struct UserSeriesView: View {
                 if !loaded && !busy { Button("重试") { Task { await load() } } }
                 if loaded { seriesList }
                 if creating || editing { metadataFields }
-                if !editing && (selected != nil || (creating && hasDetails)) {
+                if !editing && !creating && selected != nil {
                     Section("上传壁纸") {
                         Button("选择照片") { picking = true }
                         if !photos.isEmpty {
@@ -114,14 +116,17 @@ struct UserSeriesView: View {
                     HStack {
                         Text(item.title)
                         Spacer()
+                        if item.items.isEmpty {
+                            Text("待上传").font(.caption).foregroundStyle(.secondary)
+                        }
                         if item.id == selectedID { Image(systemName: "checkmark") }
                     }
                 }
             }
-            if parentID != nil && series.count < 3 {
+            if series.count < 3 && !creating {
                 Button("新建系列") { select(nil); creating = true }
-            } else if visibleSeries.isEmpty {
-                Text(parentID == nil ? "可在图库的「系列壁纸」中创建系列。" : "已使用全部系列名额。")
+            } else if series.count >= 3 && visibleSeries.isEmpty {
+                Text("已使用全部系列名额。")
                     .foregroundStyle(.secondary)
             }
         }
@@ -142,6 +147,9 @@ struct UserSeriesView: View {
                     }
                 }.disabled(!hasDetails)
                 Button("取消") { editing = false }
+            } else if creating {
+                Button("创建系列") { Task { await create() } }.disabled(!hasDetails)
+                Button("取消") { creating = false }
             }
         }
     }
@@ -198,7 +206,7 @@ struct UserSeriesView: View {
         await perform {
             try await refresh()
             if parentID != nil {
-                selectedID = visibleSeries.first?.id
+                selectedID = visibleSeries.first(where: { $0.id == preferredSeriesID })?.id ?? visibleSeries.first?.id
                 creating = selectedID == nil && series.count < 3
             }
         }
@@ -213,9 +221,18 @@ struct UserSeriesView: View {
         catch { message = error.localizedDescription }
     }
 
-    private func upload() async {
+    private func create() async {
         await perform {
-            var targetID = selectedID
+            let id = try await ServiceClient.shared.createSeries(parentID: parentID, title: title, author: author, uploadKey: uploadKey)
+            select(id)
+            try await refresh()
+            message = "系列已创建，可以现在上传，也可以稍后在「我的壁纸」补图。"
+        }
+    }
+
+    private func upload() async {
+        guard let selectedID else { return }
+        await perform {
             var failures: [NSItemProvider] = []
             var lastError: String?
             let batch = photos
@@ -224,18 +241,13 @@ struct UserSeriesView: View {
                 do {
                     let data = try await imageData(provider)
                     let filename = "wallpaper-\(UUID().uuidString.prefix(8)).jpg"
-                    targetID = try await ServiceClient.shared.uploadSeriesPhoto(
-                        data, filename: filename, seriesID: targetID, parentID: parentID,
-                        title: title, author: author, uploadKey: uploadKey
-                    )
+                    try await ServiceClient.shared.uploadSeriesPhoto(data, filename: filename, seriesID: selectedID)
                 } catch {
                     failures.append(provider)
                     lastError = error.localizedDescription
                 }
             }
             photos = failures
-            selectedID = targetID
-            if targetID != nil { creating = false }
             try await refresh()
             let succeeded = batch.count - failures.count
             message = failures.isEmpty

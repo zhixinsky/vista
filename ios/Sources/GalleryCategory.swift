@@ -256,11 +256,13 @@ struct SeriesGroup: Decodable, Identifiable, Hashable {
     let hidden: Int
     let count: Int
     let author: String?
+    let isDefault: Bool?
     let previewURL: String
 
     enum CodingKeys: String, CodingKey {
         case id, title, hidden, count, author
         case previewURL = "preview_url"
+        case isDefault = "is_default"
     }
 
     var cover: URL? {
@@ -274,8 +276,8 @@ struct SeriesGalleryView: View {
     let use: (GalleryPick) -> Void
     @Binding var focusGroupID: String?
     @EnvironmentObject private var model: WorkshopModel
-    @State private var groups: [SeriesGroup] = []
-    @State private var selected: SeriesGroup?
+    @State private var groups: [SeriesGroup]
+    @State private var selectedID: String?
     @State private var loading = false
     @State private var problem: String?
     @State private var showingUpload = false
@@ -291,67 +293,71 @@ struct SeriesGalleryView: View {
         groups.filter { $0.hidden == 0 || model.photoDownloadUnlocked }
     }
 
+    private var selected: SeriesGroup? {
+        visibleGroups.first { $0.id == selectedID } ?? visibleGroups.first
+    }
+
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            seriesBar
+            Divider()
             if let selected {
-                VStack(spacing: 0) {
-                    HStack {
-                        Button { self.selected = nil } label: {
-                            Label("全部系列", systemImage: "chevron.left").font(.subheadline.weight(.medium))
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
-                        Text(selected.title).font(.headline).lineLimit(1)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    ServerWallpaperGalleryView(
-                        category: GalleryCategory(id: selected.id, title: selected.title, kind: "catalog", hidden: 0),
-                        use: use
-                    )
+                if selected.isDefault == true || (selected.author == nil && ["默认", "默认系列"].contains(selected.title)) {
+                    DefaultSeriesContents(group: selected, use: use).id(selected.id)
+                } else {
+                    ServerWallpaperGalleryView(category: selected.catalogCategory, use: use).id(selected.id)
                 }
+            } else if loading {
+                ProgressView("正在加载…").frame(maxHeight: .infinity)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Button { showingUpload = true } label: {
-                            Label("上传壁纸", systemImage: "square.and.arrow.up")
-                        }.buttonStyle(.borderedProminent)
-                        if let problem { Text(problem).font(.footnote).foregroundStyle(.secondary) }
-                        if loading && groups.isEmpty { ProgressView("正在加载…") }
-                        if !loading && visibleGroups.isEmpty && problem == nil {
-                            CompatibleEmptyState("还没有系列", systemImage: "rectangle.stack", description: Text("上传壁纸后，通过审核的系列会显示在这里。"))
-                        }
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 16) {
-                            ForEach(visibleGroups) { group in
-                                Button { selected = group } label: {
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        GalleryImage(url: group.cover, mode: .fill)
-                                            .aspectRatio(16 / 9, contentMode: .fit)
-                                            .frame(maxWidth: .infinity)
-                                            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 16))
-                                            .clipShape(RoundedRectangle(cornerRadius: 16))
-                                        Text(group.title).font(.subheadline).lineLimit(1)
-                                        Text([group.author, "\(group.count) 张"].compactMap { $0 }.joined(separator: " · "))
-                                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    .padding(16)
-                    .frame(maxWidth: 720)
-                    .frame(maxWidth: .infinity)
-                }
-                .refreshable { await reload() }
+                VStack(spacing: 12) {
+                    Text(problem ?? "暂无已上架的系列壁纸").foregroundStyle(.secondary)
+                    if problem != nil { Button("重试") { Task { await reload() } } }
+                }.frame(maxHeight: .infinity)
             }
         }
         .sheet(isPresented: $showingUpload, onDismiss: { Task { await reload() } }) {
-            UserSeriesView(parentID: category.id)
+            UserSeriesView(parentID: category.id, preferredSeriesID: selectedID)
         }
         .task(id: category.id) { await reload() }
         .onCompatibleChange(of: focusGroupID) { _, _ in applyFocus() }
+    }
+
+    private var seriesBar: some View {
+        HStack(spacing: 8) {
+            ScrollViewReader { reader in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(visibleGroups) { group in
+                            Button { selectedID = group.id } label: {
+                                Text(group.title)
+                                    .font(.caption.weight(selected?.id == group.id ? .semibold : .regular))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 10)
+                                    .frame(minHeight: 32)
+                                    .background(selected?.id == group.id ? Color.accentColor.opacity(0.14) : Color.clear, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected?.id == group.id ? .isSelected : [])
+                            .id(group.id)
+                        }
+                    }.padding(.leading, 12)
+                }
+                .onCompatibleChange(of: selectedID) { _, id in
+                    if let id { reader.scrollTo(id, anchor: .center) }
+                }
+            }
+            Button { showingUpload = true } label: {
+                Text("上传壁纸")
+                    .font(.caption.weight(.semibold))
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+            .padding(.trailing, 8)
+        }
     }
 
     private func reload() async {
@@ -359,20 +365,82 @@ struct SeriesGalleryView: View {
         loading = true
         defer { loading = false }
         guard let items = await GalleryCategory.fetchSeriesGroups(category.id) else {
-            problem = groups.isEmpty ? "无法加载系列，请下拉重试。" : problem
+            problem = "无法加载系列，请重试。"
             return
         }
         groups = items
         problem = nil
-        if let selected, !groups.contains(where: { $0.id == selected.id }) { self.selected = nil }
         applyFocus()
     }
 
     private func applyFocus() {
-        guard let id = focusGroupID else { return }
-        guard let group = groups.first(where: { $0.id == id }) else { return }
-        selected = group
+        guard let id = focusGroupID, visibleGroups.contains(where: { $0.id == id }) else { return }
+        selectedID = id
         focusGroupID = nil
+    }
+}
+
+private extension SeriesGroup {
+    var catalogCategory: GalleryCategory {
+        GalleryCategory(id: id, title: title, kind: "catalog", hidden: hidden)
+    }
+}
+
+private struct DefaultSeriesContents: View {
+    let group: SeriesGroup
+    let use: (GalleryPick) -> Void
+    @EnvironmentObject private var model: WorkshopModel
+    @State private var folders: [SeriesGroup]?
+    @State private var selectedFolder: SeriesGroup?
+
+    private var visibleFolders: [SeriesGroup] {
+        (folders ?? []).filter { $0.hidden == 0 || model.photoDownloadUnlocked }
+    }
+
+    var body: some View {
+        Group {
+            if let selectedFolder {
+                VStack(spacing: 0) {
+                    HStack {
+                        Button { self.selectedFolder = nil } label: {
+                            Label("默认系列", systemImage: "chevron.left").font(.subheadline)
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        Text(selectedFolder.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    }.padding(.horizontal, 16).padding(.vertical, 10)
+                    ServerWallpaperGalleryView(category: selectedFolder.catalogCategory, use: use)
+                }
+            } else if folders == nil {
+                ProgressView("正在加载…").frame(maxHeight: .infinity)
+            } else if visibleFolders.isEmpty || (visibleFolders.count == 1 && visibleFolders.first?.id == group.id) {
+                ServerWallpaperGalleryView(category: group.catalogCategory, use: use)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 14) {
+                        ForEach(visibleFolders) { folder in
+                            Button { selectedFolder = folder } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    GalleryImage(url: folder.cover, mode: .fill)
+                                        .aspectRatio(16 / 9, contentMode: .fit)
+                                        .frame(maxWidth: .infinity)
+                                        .background(Color(uiColor: .tertiarySystemFill))
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    Text(folder.id == group.id ? "默认壁纸" : folder.title).font(.subheadline).lineLimit(1)
+                                    Text("\(folder.count) 张").font(.caption).foregroundStyle(.secondary)
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(16)
+                }
+            }
+        }
+        .task(id: group.id) { await load() }
+        .refreshable { await load() }
+    }
+
+    private func load() async {
+        folders = await GalleryCategory.fetchSeriesGroups(group.id) ?? []
     }
 }
 
