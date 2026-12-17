@@ -193,9 +193,19 @@ struct CarPlaySelfCheckView: View {
             .safeAreaInset(edge: .bottom) {
                 if supported {
                     HStack(spacing: 12) {
-                        Button(model.selfChecking ? "正在检测…" : "重新检测") { start() }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(model.busy || model.selfChecking || savingReport)
+                        Button { start() } label: {
+                            HStack(spacing: 7) {
+                                if model.selfChecking {
+                                    ProgressView().controlSize(.small).tint(.white)
+                                }
+                                Text(model.selfChecking ? "正在检测" : "重新检测")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(cyan)
+                        .disabled(model.busy || savingReport)
+                        .allowsHitTesting(!model.selfChecking)
                         Button(savingReport ? "正在保存…" : "保存图片") { saveReport() }
                             .buttonStyle(.bordered)
                             .disabled(model.selfChecking || savingReport)
@@ -350,8 +360,14 @@ struct CarPlaySelfCheckView: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel("复制 bundle id \(copy)")
             }
-            Image(systemName: good == true ? "checkmark.circle.fill" : good == false ? "exclamationmark.circle.fill" : "circle.dotted")
-                .foregroundStyle(good == true ? Color.green : good == false ? Color.orange : cyan)
+            Group {
+                if good == nil && supported && !checked {
+                    ProgressView().controlSize(.small).tint(cyan)
+                } else {
+                    Image(systemName: good == true ? "checkmark.circle.fill" : good == false ? "exclamationmark.circle.fill" : "circle.dotted")
+                        .foregroundStyle(good == true ? Color.green : good == false ? Color.orange : cyan)
+                }
+            }.frame(width: 20, height: 20)
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
