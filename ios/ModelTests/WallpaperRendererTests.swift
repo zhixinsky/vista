@@ -3,21 +3,6 @@ import UIKit
 @testable import CarVista
 
 final class WallpaperRendererTests: XCTestCase {
-    func testBuiltinWallpapersKeepTheirSourceDimensions() throws {
-        let dimensions = [
-            CGSize(width: 4064, height: 1112), CGSize(width: 3972, height: 1088),
-            CGSize(width: 2072, height: 568), CGSize(width: 2072, height: 568),
-            CGSize(width: 4096, height: 1120), CGSize(width: 7879, height: 2160),
-            CGSize(width: 4889, height: 1340), CGSize(width: 5253, height: 1440),
-            CGSize(width: 4889, height: 1340)
-        ]
-        let bundle = Bundle(for: WorkshopModel.self)
-        XCTAssertEqual(BuiltinWallpaper.all.count, dimensions.count)
-        for (item, size) in zip(BuiltinWallpaper.all, dimensions) {
-            XCTAssertEqual(try WallpaperRenderer.pixelSize(item.originalURL(in: bundle)), size)
-            XCTAssertNotNil(UIImage(named: item.previewName, in: bundle, compatibleWith: nil))
-        }
-    }
     private func fixture() -> UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: 100, height: 200), format: WallpaperRenderer.format()).image { c in
             UIColor.red.setFill(); c.fill(CGRect(x: 0, y: 0, width: 100, height: 100))

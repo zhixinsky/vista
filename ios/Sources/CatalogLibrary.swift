@@ -26,26 +26,9 @@ struct RemoteAsset: Codable, Equatable {
 }
 
 struct CatalogItem: Identifiable, Equatable {
-    enum Kind: Equatable {
-        case bundledBuiltin(Int)
-        case bundledBuick(Int)
-        case remote
-    }
     let id: String
     let title: String
-    let kind: Kind
-    let remote: RemoteAsset?
-}
-
-enum CatalogPolicy {
-    /// Offline UI tests keep the images shipped in the app. A live app uses the
-    /// server list, including when that list is empty. A failed request keeps
-    /// the last list that was downloaded.
-    static func choose(offline: Bool, remote: [CatalogItem]?, cached: [CatalogItem], bundled: [CatalogItem]) -> [CatalogItem] {
-        if offline { return bundled }
-        if let remote { return remote }
-        return cached
-    }
+    let remote: RemoteAsset
 }
 
 enum ServiceGate {
@@ -78,27 +61,14 @@ struct CatalogLoad {
 enum CatalogLibrary {
     private struct Feed: Decodable { let items: [RemoteAsset] }
 
-    static func bundled(_ collection: CatalogCollection) -> [CatalogItem] {
-        switch collection {
-        case .builtin:
-            return BuiltinWallpaper.all.map { item in
-                CatalogItem(id: item.id, title: item.title, kind: .bundledBuiltin(item.index), remote: nil)
-            }
-        case .buick:
-            return (1...16).map { index in
-                CatalogItem(id: String(format: "buick-%02d", index), title: "别克壁纸 \(index)", kind: .bundledBuick(index), remote: nil)
-            }
-        }
-    }
-
     static func initial(_ collection: CatalogCollection) -> CatalogLoad {
-        if !ServiceGate.enabled { return CatalogLoad(items: bundled(collection), note: "") }
+        if !ServiceGate.enabled { return CatalogLoad(items: [], note: "当前无法连接后台。") }
         let saved = cached(collection)
         return CatalogLoad(items: saved, note: saved.isEmpty ? "正在从后台获取壁纸…" : "")
     }
 
     static func refresh(_ collection: CatalogCollection) async -> CatalogLoad {
-        if !ServiceGate.enabled { return CatalogLoad(items: bundled(collection), note: "") }
+        if !ServiceGate.enabled { return CatalogLoad(items: [], note: "当前无法连接后台。") }
         if let remote = await fetch(collection) {
             store(remote, collection)
             let note = remote.isEmpty ? "后台暂时没有已发布的壁纸。" : ""
@@ -109,36 +79,16 @@ enum CatalogLibrary {
     }
 
     static func thumbnail(_ item: CatalogItem) async -> UIImage? {
-        switch item.kind {
-        case .bundledBuiltin(let index):
-            return UIImage(named: BuiltinWallpaper(index: index).previewName)
-        case .bundledBuick(let index):
-            let stem = String(format: "%02d-preview", index)
-            guard let url = Bundle.main.url(forResource: stem, withExtension: "jpg", subdirectory: "BuiltinWallpapers/BuickGallery") else { return nil }
-            return UIImage(contentsOfFile: url.path)
-        case .remote:
-            guard let asset = item.remote else { return nil }
-            guard let file = try? await cachedFile(ServiceClient.publicURL(asset.previewURL), name: fileName("preview", asset, "jpg")) else { return nil }
-            return UIImage(contentsOfFile: file.path)
-        }
+        let asset = item.remote
+        guard let file = try? await cachedFile(ServiceClient.publicURL(asset.previewURL), name: fileName("preview", asset, "jpg")) else { return nil }
+        return UIImage(contentsOfFile: file.path)
     }
 
     static func originalData(_ item: CatalogItem) async throws -> Data {
-        switch item.kind {
-        case .bundledBuiltin(let index):
-            return try Data(contentsOf: BuiltinWallpaper(index: index).originalURL())
-        case .bundledBuick(let index):
-            let stem = String(format: "%02d", index)
-            guard let url = Bundle.main.url(forResource: stem, withExtension: "jpeg", subdirectory: "BuiltinWallpapers/BuickGallery") else {
-                throw CocoaError(.fileReadNoSuchFile)
-            }
-            return try Data(contentsOf: url)
-        case .remote:
-            guard let asset = item.remote else { throw CocoaError(.fileReadNoSuchFile) }
-            let ext = asset.originalURL.pathExtension.isEmpty ? "jpg" : asset.originalURL.pathExtension
-            let file = try await cachedFile(ServiceClient.publicURL(asset.originalURL), name: fileName("original", asset, ext))
-            return try Data(contentsOf: file)
-        }
+        let asset = item.remote
+        let ext = asset.originalURL.pathExtension.isEmpty ? "jpg" : asset.originalURL.pathExtension
+        let file = try await cachedFile(ServiceClient.publicURL(asset.originalURL), name: fileName("original", asset, ext))
+        return try Data(contentsOf: file)
     }
 
     private static func fetch(_ collection: CatalogCollection) async -> [CatalogItem]? {
@@ -150,7 +100,7 @@ enum CatalogLibrary {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
             return try JSONDecoder().decode(Feed.self, from: data).items.map {
-                CatalogItem(id: $0.id, title: $0.title, kind: .remote, remote: $0)
+                CatalogItem(id: $0.id, title: $0.title, remote: $0)
             }
         } catch {
             return nil
@@ -160,18 +110,18 @@ enum CatalogLibrary {
     static func savedAssets(_ collection: String) -> [CatalogItem] {
         guard let data = savedData("catalog-\(collection)"),
               let items = try? JSONDecoder().decode([RemoteAsset].self, from: data) else { return [] }
-        return items.map { CatalogItem(id: $0.id, title: $0.title, kind: .remote, remote: $0) }
+        return items.map { CatalogItem(id: $0.id, title: $0.title, remote: $0) }
     }
 
     static func rememberAssets(_ items: [CatalogItem], collection: String) {
-        let assets = items.compactMap(\.remote)
+        let assets = items.map(\.remote)
         guard let data = try? JSONEncoder().encode(assets) else { return }
         rememberData(data, name: "catalog-\(collection)")
     }
 
     static func savedThumbnail(_ item: CatalogItem) -> UIImage? {
-        guard let asset = item.remote,
-              let file = try? directory().appendingPathComponent(fileName("preview", asset, "jpg")),
+        let asset = item.remote
+        guard let file = try? directory().appendingPathComponent(fileName("preview", asset, "jpg")),
               imageFile(file) else { return nil }
         return UIImage(contentsOfFile: file.path)
     }
@@ -287,7 +237,7 @@ struct CatalogThumb: View {
                 ProgressView()
             }
         }
-        .task(id: "\(item.id)-\(item.remote?.updatedAt ?? "")") {
+        .task(id: "\(item.id)-\(item.remote.updatedAt)") {
             let loaded = await CatalogLibrary.thumbnail(item)
             image = loaded
             failed = loaded == nil

@@ -29,7 +29,8 @@ struct BuickWallpaperGalleryView: View {
                                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                                     Text(wallpaper.title).font(.subheadline).lineLimit(1)
                                     Spacer(minLength: 4)
-                                    if let remote = wallpaper.remote, remote.width > 0, remote.height > 0 {
+                                    let remote = wallpaper.remote
+                                    if remote.width > 0, remote.height > 0 {
                                         Text("\(remote.width) × \(remote.height)")
                                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                     }
@@ -73,9 +74,9 @@ struct BuickWallpaperGalleryView: View {
             do {
                 let data = try await CatalogLibrary.originalData(wallpaper)
                 selection = nil
-                use(GalleryPick(data: data, source: "buick", assetID: wallpaper.remote?.id))
+                use(GalleryPick(data: data, source: "buick", assetID: wallpaper.id))
                 await ServiceClient.shared.record(type: "pick_catalog", ok: true, payload: [
-                    "collection": "buick", "title": wallpaper.title, "asset_id": wallpaper.remote?.id ?? ""
+                    "collection": "buick", "title": wallpaper.title, "asset_id": wallpaper.id
                 ])
             } catch {
                 self.error = "无法读取原图，请重试。"

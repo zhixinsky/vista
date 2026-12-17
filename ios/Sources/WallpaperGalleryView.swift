@@ -321,7 +321,7 @@ private struct BingWallpaperDetail: View {
         CompatibleNavigation {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    RemoteWallpaperPreview(url: item.imageURL())
+                    RemoteWallpaperPreview(url: item.imageURL(size: "640x360"))
                     Text(item.name).font(.headline)
                     if let credit = item.copyright { Text(credit).font(.caption).foregroundStyle(.secondary) }
                     Button(downloading ? "正在下载…" : "用作壁纸") { download() }

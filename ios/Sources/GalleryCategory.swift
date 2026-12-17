@@ -56,7 +56,7 @@ struct GalleryCategory: Codable, Identifiable, Hashable {
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
         let items = try JSONDecoder().decode(AssetFeed.self, from: data).items.map {
-            CatalogItem(id: $0.id, title: $0.title, kind: .remote, remote: $0)
+            CatalogItem(id: $0.id, title: $0.title, remote: $0)
         }
         CatalogLibrary.rememberAssets(items, collection: id)
         return items
@@ -192,7 +192,8 @@ struct ServerWallpaperGalleryView: View {
     }
 
     private func thumbRatio(_ item: CatalogItem) -> CGFloat? {
-        guard let remote = item.remote, remote.width > 0, remote.height > 0 else { return nil }
+        let remote = item.remote
+        guard remote.width > 0, remote.height > 0 else { return nil }
         return CGFloat(remote.width) / CGFloat(remote.height)
     }
 
@@ -210,7 +211,8 @@ struct ServerWallpaperGalleryView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(item.title).font(.subheadline).lineLimit(1)
                     Spacer(minLength: 4)
-                    if let remote = item.remote, remote.width > 0, remote.height > 0 {
+                    let remote = item.remote
+                    if remote.width > 0, remote.height > 0 {
                         Text("\(remote.width) × \(remote.height)")
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }

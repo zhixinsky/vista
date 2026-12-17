@@ -13,7 +13,7 @@ enum StockGallery {
         let height: Int
         let group: String
         var id: String { file }
-        var previewURL: URL? { StockGallery.resolved(thumb ?? url) }
+        var previewURL: URL? { thumb.flatMap(StockGallery.resolved) }
         var originalURL: URL? { StockGallery.resolved(url) }
     }
 
@@ -120,7 +120,7 @@ private struct StockWallpaperDetail: View {
         CompatibleNavigation {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    RemoteWallpaperPreview(url: item.originalURL)
+                    RemoteWallpaperPreview(url: item.previewURL)
                     Text(item.name).font(.headline)
                     Text("\(item.width) × \(item.height)").font(.caption).foregroundStyle(.secondary)
                     Button(downloading ? "正在下载…" : "用作壁纸") { download() }
