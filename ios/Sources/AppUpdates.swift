@@ -139,7 +139,7 @@ struct AppUpdateView: View {
                     Button { openURL(release.download_url) } label: {
                         Label("下载 IPA", systemImage: "arrow.down.circle.fill")
                     }.accessibilityIdentifier("updates.download")
-                    Text("下载后，请使用与你的设备和安装包签名匹配的方式安装。下载不会自动替换当前 App。")
+                    Text("下载后，请使用与你的设备和安装包签名匹配的方式安装。")
                         .font(.footnote).foregroundStyle(.secondary)
                     DisclosureGroup("安装包校验值 SHA-256") {
                         Text(release.sha256).font(.caption.monospaced()).textSelection(.enabled)
