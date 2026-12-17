@@ -113,7 +113,6 @@ struct CarPlayStatusCard: View {
 struct CarPlaySelfCheckView: View {
     @EnvironmentObject private var model: WorkshopModel
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var copiedSigning = false
     @State private var savingReport = false
     @State private var saveReportMessage: String?
@@ -196,15 +195,11 @@ struct CarPlaySelfCheckView: View {
                     HStack(spacing: 12) {
                         Button(model.selfChecking ? "正在检测…" : "重新检测") { start() }
                             .buttonStyle(.borderedProminent)
-                            .frame(maxWidth: .infinity)
                             .disabled(model.busy || model.selfChecking || savingReport)
-                        Button { saveReport() } label: {
-                            Label(savingReport ? "正在保存…" : "保存长图", systemImage: "square.and.arrow.down")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(model.selfChecking || savingReport)
-                        .accessibilityLabel("保存完整自检图片到相册")
+                        Button(savingReport ? "正在保存…" : "保存图片") { saveReport() }
+                            .buttonStyle(.bordered)
+                            .disabled(model.selfChecking || savingReport)
+                            .accessibilityLabel("保存自检图片到相册")
                     }.padding().frame(maxWidth: .infinity).background(.ultraThinMaterial)
                 }
             }
@@ -223,11 +218,6 @@ struct CarPlaySelfCheckView: View {
     // 屏幕上的 ScrollView 与离屏长图共用这份内容，确保未滚动到的检查项也会导出。
     @ViewBuilder private var reportContent: some View {
         VStack(spacing: 22) {
-            if supported {
-                CarPlayRadarHeader(scanning: model.selfChecking, ready: ready, checked: checked,
-                                   hasPreviousCheck: model.lastSelfCheckDate != nil)
-                    .padding(.top, 12)
-            }
             VStack(spacing: 0) {
                 row("设备信息", detail: deviceDescription, good: true)
                 row("CarVista 版本", detail: model.appVersion, good: true)
@@ -307,7 +297,7 @@ struct CarPlaySelfCheckView: View {
                 DispatchQueue.main.async {
                     savingReport = false
                     saveReportMessage = success
-                        ? "完整自检长图已保存到相册，可以发送给开发者。"
+                        ? "已保存到相册。"
                         : "保存失败：\(error?.localizedDescription ?? "请重试")"
                 }
             }
@@ -363,57 +353,5 @@ struct CarPlaySelfCheckView: View {
             Image(systemName: good == true ? "checkmark.circle.fill" : good == false ? "exclamationmark.circle.fill" : "circle.dotted")
                 .foregroundStyle(good == true ? Color.green : good == false ? Color.orange : cyan)
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct CarPlayRadarHeader: View {
-    let scanning: Bool
-    let ready: Bool
-    let checked: Bool
-    let hasPreviousCheck: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let cyan = CanvasTheme.accent
-    var body: some View {
-        VStack(spacing: 14) {
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !scanning || reduceMotion)) { context in
-                let t = scanning && !reduceMotion ? context.date.timeIntervalSinceReferenceDate : 0
-                ZStack {
-                    Circle().fill(RadialGradient(colors: [cyan.opacity(0.12), .clear], center: .center, startRadius: 40, endRadius: 145))
-                    Circle().stroke(cyan.opacity(0.12), lineWidth: 1).padding(10)
-                    Circle().stroke(cyan.opacity(0.24), style: StrokeStyle(lineWidth: 2, dash: [1, 7])).padding(17)
-                    ForEach(0..<12, id: \.self) { index in
-                        Rectangle().fill(cyan.opacity(index.isMultiple(of: 3) ? 0.85 : 0.3))
-                            .frame(width: index.isMultiple(of: 3) ? 3 : 1, height: index.isMultiple(of: 3) ? 13 : 7)
-                            .offset(y: -112).rotationEffect(.degrees(Double(index) * 30))
-                    }
-                    Circle().trim(from: 0.04, to: 0.29).stroke(cyan, style: StrokeStyle(lineWidth: 3, lineCap: .square))
-                        .padding(30).rotationEffect(.degrees(t.truncatingRemainder(dividingBy: 20) * 18))
-                        .shadow(color: cyan.opacity(0.6), radius: 7)
-                    Circle().trim(from: 0.42, to: 0.82).stroke(cyan.opacity(0.5), style: StrokeStyle(lineWidth: 2, lineCap: .square))
-                        .padding(37).rotationEffect(.degrees(-t.truncatingRemainder(dividingBy: 12) * 30))
-                    if scanning {
-                        Circle().fill(AngularGradient(stops: [.init(color: .clear, location: 0), .init(color: .clear, location: 0.73), .init(color: cyan.opacity(0.2), location: 0.98), .init(color: cyan.opacity(0.5), location: 1)], center: .center))
-                            .padding(43).rotationEffect(.degrees(t.truncatingRemainder(dividingBy: 4) * 90))
-                    }
-                    Circle().fill(Color.white).padding(57)
-                    Circle().stroke(cyan.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [3, 4])).padding(52)
-                    VStack(spacing: 9) {
-                        Image(systemName: scanning ? "waveform.path.ecg" : ready ? "checkmark.shield.fill" : "car.side.fill")
-                            .font(.system(size: 26, weight: .light)).foregroundStyle(ready ? Color.green : cyan)
-                        Text(scanning ? "正在检测" : ready ? "已准备好" : checked ? "需要处理" : hasPreviousCheck ? "待复查" : "等待自检")
-                            .font(.system(size: 19, weight: .semibold)).foregroundStyle(.primary)
-                        Text(scanning ? "SCANNING" : ready ? "SYSTEM READY" : "CARPLAY CHECK")
-                            .font(.system(size: 8, weight: .medium, design: .monospaced)).tracking(1.5).foregroundStyle(cyan.opacity(0.7))
-                    }
-                }.frame(width: 260, height: 260)
-                    .scaleEffect(0.8)
-                    .frame(width: 208, height: 208)
-                    .clipped()
-            }
-            Text(scanning ? "正在检索权限、容器与壁纸文件" : ready ? "访问与壁纸缓存检查通过" : "查看下方环境检查结果")
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
     }
 }
