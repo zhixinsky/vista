@@ -220,17 +220,22 @@ enum CatalogLibrary {
 
 struct CatalogThumb: View {
     let item: CatalogItem
+    let gridPreview: Bool
     @State private var image: UIImage?
     @State private var failed = false
 
-    init(item: CatalogItem) {
+    init(item: CatalogItem, gridPreview: Bool = false) {
         self.item = item
+        self.gridPreview = gridPreview
         _image = State(initialValue: CatalogLibrary.savedThumbnail(item))
     }
 
     var body: some View {
         Group {
-            if let image { Image(uiImage: image).resizable().scaledToFit() }
+            if gridPreview {
+                WallpaperGridPreview(image: image, width: item.remote.width, height: item.remote.height, failed: failed)
+            }
+            else if let image { Image(uiImage: image).resizable().scaledToFit() }
             else if failed {
                 Label("图片加载失败", systemImage: "photo").font(.caption).foregroundStyle(.secondary)
             } else {

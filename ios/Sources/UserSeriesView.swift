@@ -9,6 +9,8 @@ struct UploadedSeries: Decodable, Identifiable {
         let id: String
         let title: String
         let published: Int
+        let width: Int?
+        let height: Int?
     }
 
     let id: String
@@ -42,7 +44,7 @@ struct UserSeriesView: View {
     @State private var title = ""
     @State private var author = ""
     @State private var uploadKey = UUID()
-    @State private var photos: [NSItemProvider] = []
+    @State private var photos: [SelectedSeriesPhoto] = []
     @State private var message: String?
     @State private var deletion: Deletion?
     @State private var preview: Preview?
@@ -129,7 +131,7 @@ struct UserSeriesView: View {
             .sheet(isPresented: $picking) {
                 SeriesPhotoPicker { selection in
                     picking = false
-                    if !selection.isEmpty { photos = selection; message = nil }
+                    if !selection.isEmpty { photos = selection.map { SelectedSeriesPhoto(provider: $0) }; message = nil }
                 }
             }
             .sheet(item: $preview) { item in
@@ -255,30 +257,30 @@ struct UserSeriesView: View {
             if shown.isEmpty {
                 Text(item.items.isEmpty ? "还没有上传壁纸" : "没有符合条件的壁纸").foregroundStyle(.secondary)
             }
-            ForEach(shown) { asset in
-                Button {
-                    preview = Preview(seriesID: item.id, asset: asset)
-                } label: {
-                    HStack {
-                        UploadedSeriesThumbnail(seriesID: item.id, assetID: asset.id)
-                        VStack(alignment: .leading) {
-                            Text(asset.title).foregroundStyle(.primary)
+            LazyVGrid(columns: WallpaperGridPreview.columns, spacing: 12) {
+                ForEach(shown) { asset in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Button {
+                            preview = Preview(seriesID: item.id, asset: asset)
+                        } label: {
+                            UploadedSeriesThumbnail(seriesID: item.id, asset: asset)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("查看\(asset.title)")
+                        HStack(spacing: 4) {
                             Text(asset.published == 0 ? "未上架" : (item.isPublic ? "已公开" : "随系列上架"))
                                 .font(.caption).foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                            Menu {
+                                Button(role: .destructive) {
+                                    deletion = Deletion(seriesID: item.id, assetID: asset.id, label: asset.title)
+                                } label: { Label("删除壁纸", systemImage: "trash") }
+                            } label: {
+                                Image(systemName: "ellipsis").padding(5)
+                            }
+                            .accessibilityLabel("\(asset.title)的操作")
                         }
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                     }
-                }
-                .swipeActions {
-                    Button(role: .destructive) {
-                        deletion = Deletion(seriesID: item.id, assetID: asset.id, label: asset.title)
-                    } label: { Label("删除壁纸", systemImage: "trash") }
-                }
-                .contextMenu {
-                    Button(role: .destructive) {
-                        deletion = Deletion(seriesID: item.id, assetID: asset.id, label: asset.title)
-                    } label: { Label("删除壁纸", systemImage: "trash") }
                 }
             }
         } header: {
@@ -301,6 +303,11 @@ struct UserSeriesView: View {
             LabeledSeriesValue(label: "上传到", value: item.title)
             Button(photos.isEmpty ? "选择照片" : "重新选择照片") { picking = true }
             if !photos.isEmpty {
+                LazyVGrid(columns: WallpaperGridPreview.columns, spacing: 12) {
+                    ForEach(photos) { photo in
+                        SelectedSeriesThumbnail(photo: photo)
+                    }
+                }
                 Button("提交 \(photos.count) 张壁纸") { Task { await upload(to: item.id) } }
                 Button("清除选择") { photos = []; message = nil }
             }
@@ -389,17 +396,17 @@ struct UserSeriesView: View {
 
     private func upload(to id: String) async {
         await perform {
-            var failures: [NSItemProvider] = []
+            var failures: [SelectedSeriesPhoto] = []
             var lastError: String?
             let batch = photos
-            for (index, provider) in batch.enumerated() {
+            for (index, photo) in batch.enumerated() {
                 message = "正在提交第 \(index + 1) / \(batch.count) 张…"
                 do {
-                    let data = try await imageData(provider)
+                    let data = try await imageData(photo.provider)
                     let filename = "wallpaper-\(UUID().uuidString.prefix(8)).jpg"
                     try await ServiceClient.shared.uploadSeriesPhoto(data, filename: filename, seriesID: id)
                 } catch {
-                    failures.append(provider)
+                    failures.append(photo)
                     lastError = error.localizedDescription
                 }
             }
@@ -491,28 +498,82 @@ private struct SeriesAssetPreview: View {
 
 private struct UploadedSeriesThumbnail: View {
     let seriesID: String
-    let assetID: String
+    let asset: UploadedSeries.Asset
     @State private var image: UIImage?
+    @State private var failed = false
 
     var body: some View {
-        ZStack {
-            Color(uiColor: .tertiarySystemFill)
-            if let image {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                Image(systemName: "photo").foregroundStyle(.secondary)
+        WallpaperGridPreview(image: image, width: asset.width, height: asset.height, failed: failed)
+            .task(id: asset.id) {
+                image = nil
+                failed = false
+                let data = try? await ServiceClient.shared.seriesPreview(seriesID, assetID: asset.id)
+                guard !Task.isCancelled else { return }
+                image = data.flatMap { UIImage(data: $0) }
+                failed = image == nil
+            }
+    }
+}
+
+private struct SelectedSeriesPhoto: Identifiable {
+    let id = UUID()
+    let provider: NSItemProvider
+
+    struct Thumbnail {
+        let image: UIImage
+        let width: Int?
+        let height: Int?
+    }
+
+    func thumbnail() async -> Thumbnail? {
+        let type = provider.registeredTypeIdentifiers.first { identifier in
+            UTType(identifier)?.conforms(to: .image) == true
+        } ?? UTType.image.identifier
+        return await withCheckedContinuation { continuation in
+            provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
+                guard let url, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 480,
+                ]
+                guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+                let width = properties?[kCGImagePropertyPixelWidth] as? Int
+                let height = properties?[kCGImagePropertyPixelHeight] as? Int
+                let orientation = properties?[kCGImagePropertyOrientation] as? Int ?? 1
+                let rotated = (5...8).contains(orientation)
+                continuation.resume(returning: Thumbnail(
+                    image: UIImage(cgImage: image),
+                    width: rotated ? height : width,
+                    height: rotated ? width : height
+                ))
             }
         }
-        .frame(width: 64, height: 40)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .accessibilityHidden(true)
-        .task(id: assetID) {
-            image = nil
-            if let data = try? await ServiceClient.shared.seriesPreview(seriesID, assetID: assetID),
-               !Task.isCancelled {
-                image = UIImage(data: data)
+    }
+}
+
+private struct SelectedSeriesThumbnail: View {
+    let photo: SelectedSeriesPhoto
+    @State private var thumbnail: SelectedSeriesPhoto.Thumbnail?
+    @State private var failed = false
+
+    var body: some View {
+        WallpaperGridPreview(image: thumbnail?.image, width: thumbnail?.width, height: thumbnail?.height, failed: failed)
+            .task(id: photo.id) {
+                if thumbnail == nil {
+                    let loaded = await photo.thumbnail()
+                    guard !Task.isCancelled else { return }
+                    thumbnail = loaded
+                    failed = loaded == nil
+                }
             }
-        }
     }
 }
 

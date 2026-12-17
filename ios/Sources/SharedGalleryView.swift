@@ -92,12 +92,12 @@ struct SharedWallpaperGalleryView: View {
                 if !note.isEmpty {
                     Text(note).font(.caption).foregroundStyle(.secondary)
                 }
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12, alignment: .top), GridItem(.flexible(), spacing: 12, alignment: .top)], alignment: .leading, spacing: 16) {
+                LazyVGrid(columns: WallpaperGridPreview.columns, alignment: .leading, spacing: 16) {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 5) {
                         Button { previewItem = item } label: {
                             GalleryImage(url: item.previewURL, mode: .fill)
-                            .frame(height: 125)
+                            .frame(height: WallpaperGridPreview.cardHeight)
                             .frame(maxWidth: .infinity)
                             .clipped()
                             .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
@@ -125,7 +125,7 @@ struct SharedWallpaperGalleryView: View {
                             }
                             .contentShape(Rectangle())
                         }
-                        .frame(maxWidth: .infinity).frame(height: 125)
+                        .frame(maxWidth: .infinity).frame(height: WallpaperGridPreview.cardHeight)
                         .buttonStyle(.plain).disabled(busyID != nil || model.busy)
                             .accessibilityLabel("查看\(item.title)")
                         HStack(alignment: .center, spacing: 3) {

@@ -152,6 +152,7 @@ struct SeriesHomeEntry: Identifiable, Hashable {
 
 struct ServerWallpaperGalleryView: View {
     let category: GalleryCategory
+    let seriesGrid: Bool
     let use: (GalleryPick) -> Void
     @EnvironmentObject private var model: WorkshopModel
     @State private var items: [CatalogItem]
@@ -159,8 +160,9 @@ struct ServerWallpaperGalleryView: View {
     @State private var importingID: String?
     @State private var problem: String?
 
-    init(category: GalleryCategory, use: @escaping (GalleryPick) -> Void) {
+    init(category: GalleryCategory, seriesGrid: Bool = false, use: @escaping (GalleryPick) -> Void) {
         self.category = category
+        self.seriesGrid = seriesGrid
         self.use = use
         _items = State(initialValue: GalleryCategory.savedAssets(category.id))
     }
@@ -174,8 +176,8 @@ struct ServerWallpaperGalleryView: View {
                 if !loading && items.isEmpty && problem == nil {
                     CompatibleEmptyState("暂无壁纸", systemImage: "photo")
                 }
-                if category.kind == "stock" {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 16) {
+                if seriesGrid || category.kind == "stock" {
+                    LazyVGrid(columns: WallpaperGridPreview.columns, spacing: 16) {
                         ForEach(items) { item in wallpaperButton(item) }
                     }
                 } else {
@@ -200,8 +202,14 @@ struct ServerWallpaperGalleryView: View {
     private func wallpaperButton(_ item: CatalogItem) -> some View {
         Button { select(item) } label: {
             VStack(alignment: .leading, spacing: 6) {
-                CatalogThumb(item: item)
-                    .aspectRatio(thumbRatio(item), contentMode: .fit)
+                Group {
+                    if seriesGrid {
+                        CatalogThumb(item: item, gridPreview: true)
+                    } else {
+                        CatalogThumb(item: item)
+                            .aspectRatio(thumbRatio(item), contentMode: .fit)
+                    }
+                }
                     .frame(maxWidth: .infinity)
                     .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -212,7 +220,7 @@ struct ServerWallpaperGalleryView: View {
                     Text(item.title).font(.subheadline).lineLimit(1)
                     Spacer(minLength: 4)
                     let remote = item.remote
-                    if remote.width > 0, remote.height > 0 {
+                    if !seriesGrid, remote.width > 0, remote.height > 0 {
                         Text("\(remote.width) × \(remote.height)")
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -305,7 +313,7 @@ struct SeriesGalleryView: View {
                 if selected.isDefault == true || (selected.author == nil && ["默认", "默认系列"].contains(selected.title)) {
                     DefaultSeriesContents(group: selected, use: use).id(selected.id)
                 } else {
-                    ServerWallpaperGalleryView(category: selected.catalogCategory, use: use).id(selected.id)
+                    ServerWallpaperGalleryView(category: selected.catalogCategory, seriesGrid: true, use: use).id(selected.id)
                 }
             } else if loading {
                 ProgressView("正在加载…").frame(maxHeight: .infinity)
@@ -409,12 +417,12 @@ private struct DefaultSeriesContents: View {
                         Spacer()
                         Text(selectedFolder.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                     }.padding(.horizontal, 16).padding(.vertical, 10)
-                    ServerWallpaperGalleryView(category: selectedFolder.catalogCategory, use: use)
+                    ServerWallpaperGalleryView(category: selectedFolder.catalogCategory, seriesGrid: true, use: use)
                 }
             } else if folders == nil {
                 ProgressView("正在加载…").frame(maxHeight: .infinity)
             } else if visibleFolders.isEmpty || (visibleFolders.count == 1 && visibleFolders.first?.id == group.id) {
-                ServerWallpaperGalleryView(category: group.catalogCategory, use: use)
+                ServerWallpaperGalleryView(category: group.catalogCategory, seriesGrid: true, use: use)
             } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 14) {

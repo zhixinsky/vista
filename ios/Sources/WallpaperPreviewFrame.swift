@@ -9,19 +9,70 @@ struct WallpaperPreviewFrame: View {
             .overlay {
                 GeometryReader { geometry in
                     if let image {
-                        ZStack {
-                            Image(uiImage: image).resizable().scaledToFill()
-                                .frame(width: geometry.size.width, height: geometry.size.height)
-                                .blur(radius: 18).overlay(.black.opacity(0.1))
-                            Image(uiImage: image).resizable().scaledToFit()
-                                .frame(width: geometry.size.width, height: geometry.size.height)
-                        }
+                        WallpaperPreviewImage(image: image, size: geometry.size)
                     } else { ProgressView().frame(width: geometry.size.width, height: geometry.size.height) }
                 }
             }
             .clipped().clipShape(RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
             .allowsHitTesting(false)
+    }
+}
+
+struct WallpaperGridPreview: View {
+    static let cardHeight: CGFloat = 125
+    static let columns = [
+        GridItem(.flexible(), spacing: 12, alignment: .top),
+        GridItem(.flexible(), spacing: 12, alignment: .top),
+    ]
+
+    let image: UIImage?
+    let width: Int?
+    let height: Int?
+    var failed = false
+
+    var body: some View {
+        Color(uiColor: .tertiarySystemFill)
+            .frame(height: Self.cardHeight)
+            .overlay {
+                GeometryReader { geometry in
+                    if let image {
+                        WallpaperPreviewImage(image: image, size: geometry.size)
+                    } else if failed {
+                        Image(systemName: "photo").foregroundStyle(.secondary)
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                    } else {
+                        ProgressView().frame(width: geometry.size.width, height: geometry.size.height)
+                    }
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if let width, let height, width > 0, height > 0 {
+                    Text("\(width) × \(height)")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7).padding(.vertical, 4)
+                        .background(.black.opacity(0.58), in: Capsule())
+                        .padding(7)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .accessibilityHidden(true)
+    }
+}
+
+private struct WallpaperPreviewImage: View {
+    let image: UIImage
+    let size: CGSize
+
+    var body: some View {
+        ZStack {
+            Image(uiImage: image).resizable().scaledToFill()
+                .frame(width: size.width, height: size.height)
+                .blur(radius: 18).overlay(.black.opacity(0.1))
+            Image(uiImage: image).resizable().scaledToFit()
+                .frame(width: size.width, height: size.height)
+        }
     }
 }
 
