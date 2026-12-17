@@ -313,7 +313,10 @@ struct SeriesGalleryView: View {
                 if selected.isDefault == true || (selected.author == nil && ["默认", "默认系列"].contains(selected.title)) {
                     DefaultSeriesContents(group: selected, use: use).id(selected.id)
                 } else {
-                    ServerWallpaperGalleryView(category: selected.catalogCategory, seriesGrid: true, use: use).id(selected.id)
+                    VStack(spacing: 0) {
+                        authorLine(selected)
+                        ServerWallpaperGalleryView(category: selected.catalogCategory, seriesGrid: true, use: use)
+                    }.id(selected.id)
                 }
             } else if loading {
                 ProgressView("正在加载…").frame(maxHeight: .infinity)
@@ -329,6 +332,22 @@ struct SeriesGalleryView: View {
         }
         .task(id: category.id) { await reload() }
         .onCompatibleChange(of: focusGroupID) { _, _ in applyFocus() }
+    }
+
+    // The caption matches the shared gallery's note line; the name carries the
+    // emphasis so the author is what the eye lands on.
+    @ViewBuilder
+    private func authorLine(_ group: SeriesGroup) -> some View {
+        let name = group.author?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !name.isEmpty {
+            (Text("该系列图片由 作者：").foregroundColor(.secondary)
+             + Text(name).fontWeight(.semibold).foregroundColor(.primary)
+             + Text(" 上传").foregroundColor(.secondary))
+                .font(.caption)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+        }
     }
 
     private var seriesBar: some View {
