@@ -18,11 +18,12 @@ struct UploadedSeries: Decodable, Identifiable {
     let published: Int
     let owner_published: Int?
     var ownerEnabled: Bool { (owner_published ?? 1) == 1 }
-    var approvedCount: Int { items.filter { $0.published == 1 }.count }
+    var publishedCount: Int { items.filter { $0.published == 1 }.count }
+    var isPublic: Bool { published == 1 && ownerEnabled && publishedCount > 0 }
     var status: String {
         if published == 0 { return "管理员已下架" }
         if !ownerEnabled { return "未上架" }
-        if approvedCount == 0 { return "等待壁纸上架" }
+        if publishedCount == 0 { return items.isEmpty ? "待上传壁纸" : "暂无可展示壁纸" }
         return "已上架"
     }
     let items: [Asset]
@@ -58,12 +59,12 @@ struct UserSeriesView: View {
 
     private enum AssetFilter: String, CaseIterable, Identifiable, Hashable {
         case all = "全部"
-        case approved = "后台已上架"
-        case pending = "后台未上架"
+        case available = "可展示"
+        case unavailable = "未上架"
         var id: Self { self }
 
         func includes(_ asset: UploadedSeries.Asset) -> Bool {
-            self == .all || (asset.published == 1) == (self == .approved)
+            self == .all || (asset.published == 1) == (self == .available)
         }
     }
 
@@ -171,8 +172,6 @@ struct UserSeriesView: View {
             metadataFields
             Section {
                 Button("保存修改") { Task { await saveMetadata(id) } }.disabled(!hasDetails)
-            } footer: {
-                Text("更改系列名或署名后，壁纸需要重新由后台审核。")
             }
         case .upload(let id):
             if let item = series.first(where: { $0.id == id }) { uploadForm(item) }
@@ -240,7 +239,7 @@ struct UserSeriesView: View {
             if item.published == 0 {
                 Text("管理员已下架此系列，重新公开需要管理员处理。")
             } else {
-                Text("系列上架后，只有后台已上架的壁纸会公开。下架会隐藏整个系列。")
+                Text("上架后可展示的壁纸会公开。下架会隐藏整个系列。")
             }
         }
         Section {
@@ -264,7 +263,7 @@ struct UserSeriesView: View {
                         UploadedSeriesThumbnail(seriesID: item.id, assetID: asset.id)
                         VStack(alignment: .leading) {
                             Text(asset.title).foregroundStyle(.primary)
-                            Text(asset.published == 0 ? "后台未上架" : "后台已上架")
+                            Text(asset.published == 0 ? "未上架" : (item.isPublic ? "已公开" : "随系列上架"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -306,7 +305,7 @@ struct UserSeriesView: View {
                 Button("清除选择") { photos = []; message = nil }
             }
         } footer: {
-            Text("每次最多选 20 张。上传成功后，壁纸会等待后台审核。")
+            Text("每次最多选 20 张。系列已上架时，新壁纸上传后会直接公开。")
         }
     }
 
@@ -409,7 +408,9 @@ struct UserSeriesView: View {
             if failures.isEmpty {
                 try await refresh()
                 show(uploadBack)
-                message = "已提交 \(succeeded) 张壁纸，等待后台审核。"
+                message = series.first(where: { $0.id == id })?.isPublic == true
+                    ? "已上传 \(succeeded) 张壁纸，现已公开。"
+                    : "已上传 \(succeeded) 张壁纸。系列上架后会显示。"
             } else {
                 message = "已提交 \(succeeded) 张，\(failures.count) 张可重试。\(lastError ?? "")"
             }
