@@ -150,13 +150,6 @@ struct CanvasHistoryView: View {
             Button { showingUploadedSeries = true } label: {
                 Label("管理上传壁纸", systemImage: "rectangle.stack")
             }
-            if model.collections.isEmpty {
-                Section {
-                    Button { importingBitmap = true } label: { Label("导入 CPBitmap 文件", systemImage: "square.and.arrow.down") }
-                        .disabled(model.busy)
-                    if let importResult { Text(importResult).font(.footnote).foregroundStyle(.secondary) }
-                }
-            }
             if let importResult { Text(importResult).font(.footnote).foregroundStyle(.secondary) }
             if codeLoading { ProgressView("正在查询分享码…") }
             Picker("共享状态", selection: $shareFilter) {
@@ -222,6 +215,8 @@ struct CanvasHistoryView: View {
                     Button { showCache = true } label: { Label("壁纸缓存", systemImage: "folder") }
                         .accessibilityIdentifier("wallpaper.cache")
                     Button { shareCodeInput = ""; enteringCode = true } label: { Label("输入分享码", systemImage: "text.badge.plus") }
+                    Button { importingBitmap = true } label: { Label("导入 CPBitmap", systemImage: "square.and.arrow.down") }
+                        .disabled(model.busy)
                     Button(role: .destructive) { clear = true } label: { Label("全部清空", systemImage: "trash") }.disabled(model.history.isEmpty || model.busy)
                 } label: { Label("壁纸工具", systemImage: "ellipsis.circle") }
                     .accessibilityIdentifier("history.tools")
