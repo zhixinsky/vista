@@ -330,14 +330,14 @@ static void wq_hotd0g_setup(void)
     });
 }
 
-// The chain was published for iOS 17.0 and still resolved on iOS 27.3 final;
+// The chain was published for iOS 15.0 and still resolved on iOS 27.3 final;
 // there is no ceiling, so only the lower bound is checked here and the runtime
 // grant decides everything above it.
 static BOOL wq_hotd0g_supported(NSString **reason)
 {
 #if WQ_HAS_HOTD0G
-    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 17) {
-        if (reason) *reason = @"Hotd0g 通道从 iOS 17.0 起可用。";
+    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 15) {
+        if (reason) *reason = @"Hotd0g 通道从 iOS 15.0 起可用。";
         return NO;
     }
     return YES;
@@ -363,6 +363,7 @@ static NSDictionary<NSString *, id> *wq_hotd0g_report(BOOL ok, NSString *stage,
 {
     return @{ @"ok": @(ok), @"stage": stage ?: @"probe",
               @"detail": detail ?: @"", @"error": ok ? @"" : (detail ?: @""),
+              @"carrierRequired": @(hd_carrier_required()), @"route": @"",
               @"ms": @(milliseconds) };
 }
 #endif
@@ -411,18 +412,17 @@ NSDictionary<NSString *, id> *wq_hotd0g_probe(NSString *path, BOOL force)
     }
     NSDate *started = [NSDate date];
     NSDictionary *raw = hd_probe();
+    NSDictionary *grant = nil;
     BOOL ok = [raw[@"ok"] boolValue];
     NSString *stage = @"connect";
     NSString *detail = raw[@"error"] ?: @"";
     if (ok) {
-        // A handshake only proves the daemon is up. One real extension on the
-        // folder the write path touches proves the whole chain — including the
-        // iCloud Drive carrier — still grants, which is what the caller needs.
-        // The caller names that folder: a cleared wallpaper cache can leave only
-        // Library/Caches, and asking for the containers root instead would test
-        // a grant no write ever uses.
+        // 握手只证明守护进程在线；对实际写入目录再申请一次扩展，才能证明
+        // 完整链路可用，包括需要载体系统的 FileProvider 载体。
+        // 调用方指定目标目录：壁纸缓存可能被清空而只剩 Library/Caches，
+        // 此时探测 Containers 总父目录并不能代表实际写入路径。
         NSString *target = path.length ? path : @"/private/var/mobile/Containers";
-        NSDictionary *grant = hd_grant(target);
+        grant = hd_grant(target);
         int64_t handle = [grant[@"handle"] longLongValue];
         ok = [grant[@"ok"] boolValue] && handle > 0;
         if (handle > 0) (void)hd_release(handle);
@@ -434,7 +434,8 @@ NSDictionary<NSString *, id> *wq_hotd0g_probe(NSString *path, BOOL force)
         }
     }
     double milliseconds = [[NSDate date] timeIntervalSinceDate:started] * 1000;
-    NSDictionary *report = wq_hotd0g_report(ok, stage, detail, milliseconds);
+    NSMutableDictionary *report = [wq_hotd0g_report(ok, stage, detail, milliseconds) mutableCopy];
+    report[@"route"] = grant[@"route"] ?: @"";
     [gHotd0gLock lock];
     if (ok) {
         gHotd0gFailure = nil;
@@ -567,9 +568,8 @@ BOOL wq_grant(NSString *path)
     // token can also be issued and consumed yet not open the target (seen on
     // 27.0.1 with an AltStore app group): check, and then try the other flags.
     // The set that works is remembered for the rest of the run.
-    // worse_query is an iOS 26 … 27.2.x container-query technique. Later builds,
-    // and 17.x/18.x, use the Hotd0g chain as the whole access path, so the query
-    // is not asked at all.
+    // worse_query 是 iOS 26…27.2.x 的 container-query 技术。更高版本以及
+    // 15.x–18.x 都以 Hotd0g 作为完整访问路径，因此根本不会发起 query。
     BOOL worseQueryPossible = wq_worse_query_supported();
     static int preferAlt = -1;
     BOOL altFirst = preferAlt >= 0 ? (BOOL)preferAlt : !wq_system_areas_reachable();

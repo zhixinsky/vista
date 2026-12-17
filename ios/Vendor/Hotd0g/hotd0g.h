@@ -73,20 +73,24 @@ NSDictionary<NSString *, id> *hd_reachability(void);
 /// `summary`.
 NSDictionary<NSString *, id> *hd_signing(void);
 
-/// Consume a sandbox extension for `path` (read-write) and return its handle.
+/// 指定系统主版本通过 Hotd0g 越权访问目标路径时是否需要 FileProvider 载体。
+/// 纯版本策略函数，不建立 XPC 连接；iOS 15/16/17 无需载体，其余版本需要。
+BOOL hd_carrier_required_for_major(NSInteger major);
+
+/// 当前运行系统是否需要 FileProvider 载体。
+BOOL hd_carrier_required(void);
+
+/// 按系统版本与路径选择授权路由：
 ///
-/// Two routes, picked by the path:
+///  * iOS 15/16/17 的 `/private/var/mobile` 路径：解析目标自身的普通
+///    bookmark，不需要 FileProvider bookmark 或 blob。
+///  * 需要载体的系统：伪造 PhotosFileProvider 路径穿越 bookmark，或为
+///    Library 伪造 LocalStorage `fid=<inode>` bookmark。
+///  * 其他路径：使用目标普通 bookmark，要求 `lstat` 成功。
 ///
-///  * under `/private/var/mobile` — forge a `PhotosFileProvider` bookmark whose
-///    item climbs out of the provider's own tree (`../../../../…`), which makes
-///    the daemon hand back a wrapper for the real path. This is the route that
-///    works for paths the app cannot `lstat` and therefore cannot bookmark.
-///  * anywhere else — bookmark the path itself. Requires `lstat` to succeed.
-///
-/// The returned handle is a live `sandbox_extension_consume` result and must be
-/// released with `hd_release`. Keys: `ok`, `stage`, `path`, `route`,
-/// `resolvedPath`, `urlMatches`, `tokenClass`, `tokenBytes`, `handle`,
-/// `writable`, `entries`, `before`, `after`, `ms`, `error`.
+/// 返回的 handle 必须交给 `hd_release` 释放。报告包含 `ok`、`stage`、`path`、
+/// `route`、`carrierRequired`、`resolvedPath`、`urlMatches`、`tokenClass`、
+/// `tokenBytes`、`handle`、`writable`、`entries`、`before`、`after`、`ms`、`error`。
 NSDictionary<NSString *, id> *hd_grant(NSString *path);
 
 /// Release a handle `hd_grant` returned. Safe on a non-positive handle.

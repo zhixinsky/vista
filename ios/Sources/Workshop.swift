@@ -67,7 +67,7 @@ struct CarVistaApp: App {
             if CarPlayConnectionEvidence.currentSession() != recoveryRestartSession { showRecoveryRestart = false }
             return
         }
-        guard UIApplication.shared.applicationState == .active, !updates.showPrompt, !model.busy,
+        guard model.supportsCarPlaySystem, UIApplication.shared.applicationState == .active, !updates.showPrompt, !model.busy,
               let request = PendingCarPlayRecoveryRestart.current() else { return }
         recoveryRestartSession = request.session
         recoveredWallpaperCount = request.count
@@ -188,7 +188,7 @@ final class WorkshopModel: ObservableObject {
     @Published private(set) var lastUnlockSummary: String?
     let group = CCEngine.appGroup()
     var supportsCarPlaySystem: Bool {
-        CarPlayCompatibility.supported(version: UIDevice.current.systemVersion, build: ServiceClient.systemBuild)
+        CarPlayCompatibility.currentSystemSupportsWallpapers
     }
     var hasAppGroup: Bool {
         !group.isEmpty && FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil
@@ -197,17 +197,24 @@ final class WorkshopModel: ObservableObject {
     // answers on) and Hotd0g (needs neither). The App Group is a precondition of
     // the first, not a channel of its own.
     var worseQueryAvailable: Bool { hasAppGroup && CCEngine.worseQuerySupported() }
+    var hotd0gRequiresCarrier: Bool {
+        if let required = hotd0gReport?["carrierRequired"] as? NSNumber { return required.boolValue }
+        return CarPlayCompatibility.currentHotd0gRequiresCarrier
+    }
     var hasAccessBackend: Bool { supportsCarPlaySystem && CCEngine.accessAvailable() }
     var accessPreparationMessage: String {
         guard supportsCarPlaySystem else { return CarPlayCompatibility.wallpaperSupportRequirement }
         if hasAppGroup && !CCEngine.worseQuerySupported() {
-            return "App Group 已声明，但当前系统不再支持 worse_query；写入会走 Hotd0g，请确认设备已登录 iCloud Drive。"
+            let requirement = hotd0gRequiresCarrier
+                ? "FileProvider 载体是否可用以自检为准。"
+                : "当前系统无需 FileProvider 载体，以目标目录授权探测为准。"
+            return "App Group 已声明，但当前系统不使用 worse_query；写入会走 Hotd0g，" + requirement
         }
         if hasAppGroup { return "App Group 已声明，但系统未返回对应容器，请检查签名配置。" }
         if CCEngine.accessAvailable() {
             return "当前安装没有 App Group，写入会走 Hotd0g 通道。这条通道依赖已公开的漏洞，系统更新后可能失效，以自检结论为准。"
         }
-        return "当前安装既没有可用的 App Group，也没有可用的 Hotd0g 通道。请换用提供 App Group 的签名方式，或确认设备已登录 iCloud Drive 后重试。"
+        return "当前安装既没有可用的 App Group，也没有可用的 Hotd0g 通道。请换用提供 App Group 的签名方式，或根据自检中的 Hotd0g 失败原因处理后重试。"
     }
     var accessChannelStatus: String {
         if worseQueryAvailable { return "App Group + worse_query" }
@@ -249,7 +256,7 @@ final class WorkshopModel: ObservableObject {
     var accessChannelDetail: String {
         guard supportsCarPlaySystem else { return accessPreparationMessage }
         if worseQueryAvailable { return "已声明 App Group，写入通过 worse_query 取得沙盒授权。" }
-        let staleGroup = hasAppGroup ? "App Group 已声明，但当前系统不支持 worse_query；" : ""
+        let staleGroup = hasAppGroup ? "App Group 已声明，但当前系统不使用 worse_query；" : ""
         guard let report = hotd0gReport else { return staleGroup + "正在探测 Hotd0g 通道…" }
         let stage = report["stage"] as? String ?? ""
         let error = (report["error"] as? String).flatMap { $0.isEmpty ? nil : $0 }
@@ -261,7 +268,9 @@ final class WorkshopModel: ObservableObject {
             let note = (report["standby"] as? Bool) == true && !error.isEmpty
                 ? "；最近一次写入授权失败（\(error)），30 秒内不再重试" : ""
             let refused = note.isEmpty ? hotd0gFailureDetail.map { "；最近一次授权失败（\($0)）" } ?? "" : ""
-            return staleGroup + "Hotd0g 握手与目标目录授权均通过" + (ms > 0 ? "（\(ms) ms）" : "")
+            let routeNote = (report["route"] as? String) == "direct-bookmark-no-carrier"
+                ? "（普通 bookmark，无需 FileProvider 载体）" : ""
+            return staleGroup + "Hotd0g 握手与目标目录授权均通过" + routeNote + (ms > 0 ? "（\(ms) ms）" : "")
                 + "，写入依赖系统 sandbox extension" + note + refused + "。"
         }
         return staleGroup + "Hotd0g 探测未通过" + (stage.isEmpty ? "" : "（\(stage)）") + (error.isEmpty ? "。" : "：\(error)")
@@ -342,7 +351,7 @@ final class WorkshopModel: ObservableObject {
     var appGroupStatus: String {
         guard !group.isEmpty else { return "未声明" }
         guard hasAppGroup else { return "已声明，系统未返回容器" }
-        return worseQueryAvailable ? "已声明，worse_query 可用" : "已声明，当前系统不再支持 worse_query"
+        return worseQueryAvailable ? "已声明，worse_query 可用" : "已声明，当前系统不使用 worse_query"
     }
     var appVersion: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
@@ -708,6 +717,7 @@ final class WorkshopModel: ObservableObject {
 
     func restore(_ backup: [String: Any]) {
         guard !busy, let path = backup["path"] as? String else { return }
+        guard hasAccessBackend else { message = accessPreparationMessage; return }
         message = "正在恢复并校验…"
         PendingCarPlayRecoveryRestart.clear()
         work({ CCEngine.restore(path) as? [String: Any] ?? [:] }) { result in
@@ -1113,7 +1123,7 @@ struct BackupsView: View {
         List {
             Section {
                 Button("清空壁纸缓存", role: .destructive) { clearing = true }
-                    .disabled(model.busy || !model.supportsCarPlaySystem)
+                    .disabled(model.busy || !model.hasAccessBackend)
             } footer: {
                 Text(model.supportsCarPlaySystem ? "清空后，请到车机依次设定 6 张壁纸，让系统重新生成缓存。" : model.accessPreparationMessage)
             }
@@ -1124,7 +1134,8 @@ struct BackupsView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(item["name"] as? String ?? "备份")
                         if let date = item["date"] as? Date { Text(date, format: .dateTime.year().month().day().hour().minute()).font(.caption).foregroundStyle(.secondary) }
-                        Button("恢复此备份") { chosen = item; confirming = true }.disabled(model.busy)
+                        Button("恢复此备份") { chosen = item; confirming = true }
+                            .disabled(model.busy || !model.hasAccessBackend)
                     }
                 }
             }

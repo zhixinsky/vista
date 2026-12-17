@@ -23,7 +23,7 @@
 - 未连接车机也能选图、预览并制作本地 CPBitmap，自动生成深色与浅色版本。
 - 深浅色文件在历史中合并展示；支持详情预览、分享、重命名、删除单条与清空本地记录。
 - 照片和调整草稿自动保留，移除照片不会删除历史或恢复备份。
-- iOS 17.0 及以上，两条通道二选一：`worse_query`（需 App Group，且只在 iOS 26.0–27.2.x 有效）与 Hotd0g（VoiceShortcuts 越权，无需配对、隧道或 App Group，设备需已登录 iCloud Drive）。iOS 17/18 以及 27.3 及之后的版本固定走 Hotd0g（见 `Vendor/Hotd0g`）。Hotd0g 不设版本上限，是否可用以自检的运行时探测为准。
+- iOS 15.0 及以上，两条通道二选一：`worse_query`（需 App Group，且只在 iOS 26.0–27.2.x 有效）与 Hotd0g（VoiceShortcuts 越权，无需配对、隧道或 App Group）。iOS 15–17 使用目标普通 bookmark，无需 FileProvider 载体；iOS 18 以及 iOS 26/27 上实际使用 Hotd0g 时需要载体，优先使用 App 自身 Documents，不可用时回退 iCloud Drive。iOS 15–18 以及 27.3 及之后的版本固定走 Hotd0g（见 `Vendor/Hotd0g`）。Hotd0g 不设版本上限，是否可用以自检的运行时探测为准。
 - 仅识别 `com.apple.CarPlayWallpaper`，在其 Library/Caches 下发现实际 CPBitmap，不写死颜色或 `-14` 后缀。
 - 读取目标尺寸、深浅色分类；解码失败或尺寸异常时禁止替换。
 - 相册选图、拖动定位与缩放预览；生成并回读验证 CPBitmap。
@@ -33,7 +33,7 @@
 
 ## 安装与测试
 
-GitHub Actions 产物为 `CarVista-resign.ipa`，最低安装系统为 iOS 17.0。IPA 带有 ad-hoc 签名和 App Group entitlement；想走 `worse_query` 需要重新签名并授予有效的 App Group，只想走 Hotd0g 则不需要 App Group，但 bundle id 必须与证书的 App ID 一致。
+GitHub Actions 产物为 `CarVista-resign.ipa`，最低安装系统为 iOS 15.0。IPA 带有 ad-hoc 签名和 App Group entitlement；想走 `worse_query` 需要重新签名并授予有效的 App Group，只想走 Hotd0g 则不需要 App Group，但 bundle id 必须与证书的 App ID 一致。
 
 1. 签名安装后，运行 CarPlay 自检，确认 App Group 和壁纸目录可用。
 2. 停车后连接 CarPlay，切换几张内置图片壁纸生成缓存。

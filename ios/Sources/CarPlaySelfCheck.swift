@@ -130,17 +130,28 @@ struct CarPlaySelfCheckView: View {
     private var accessDetail: String {
         guard checked else { return "等待检索" }
         if readable { return "目标壁纸目录可列出（\(mappedPathTail)）" }
+        guard !model.root.isEmpty else { return "未定位 CarPlay 容器，无法检查壁纸目录" }
+        if mapped["invalidDirectory"] as? Bool == true {
+            return "壁纸缓存路径不是普通目录（\(mappedPathTail)）"
+        }
         if let errnoValue = mapped["statErrno"] as? NSNumber {
             let code = errnoValue.intValue
             if code == ENOENT { return "车机还没有生成壁纸缓存（\(mappedPathTail)）" }
             return "缓存目录不可访问：errno \(code)（\(mappedPathTail)）"
         }
-        if let error = mapped["listingError"] as? String { return "目录存在但读取被拒绝：\(error)" }
-        return "尚未确认可读取目标壁纸目录"
+        if let error = mapped["listingError"] as? String { return "目录读取失败：\(error)" }
+        return "壁纸目录状态未知，请导出诊断报告"
     }
     private var count: Int { model.targets.filter(\.editable).count }
     private var cacheDetail: String {
         guard checked else { return "等待检索" }
+        guard !model.root.isEmpty else { return "未定位容器，无法检索壁纸缓存" }
+        if !readable {
+            if (mapped["statErrno"] as? NSNumber)?.intValue == ENOENT {
+                return "尚未生成壁纸缓存，请到车机切换内置壁纸"
+            }
+            return "壁纸目录不可读，无法统计缓存颜色"
+        }
         let summary = "已检索到\(model.cacheColorCount)种颜色"
         return model.hasRequiredCacheColors ? summary : summary + "，请到车机上点击生成缓存"
     }
@@ -152,10 +163,10 @@ struct CarPlaySelfCheckView: View {
     private var environmentIssue: String? {
         let info = Bundle.main.infoDictionary ?? [:]
         var missing: [String] = []
-        if info["UIFileSharingEnabled"] == nil { missing.append("UIFileSharingEnabled") }
-        if info["LSSupportsOpeningDocumentsInPlace"] == nil { missing.append("LSSupportsOpeningDocumentsInPlace") }
+        if (info["UIFileSharingEnabled"] as? Bool) != true { missing.append("UIFileSharingEnabled") }
+        if (info["LSSupportsOpeningDocumentsInPlace"] as? Bool) != true { missing.append("LSSupportsOpeningDocumentsInPlace") }
         if !missing.isEmpty {
-            return "安装包缺少 \(missing.joined(separator: "、"))，重签时 Info.plist 被改写了，请用原始包重新签名"
+            return "安装包未开启 \(missing.joined(separator: "、"))，重签时 Info.plist 被改写了，请用原始包重新签名"
         }
         if !FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Documents") {
             return "Documents 目录尚不存在，重新打开 App 后再检测一次"
@@ -185,7 +196,13 @@ struct CarPlaySelfCheckView: View {
                         row("iOS 系统", detail: "iOS \(UIDevice.current.systemVersion)", good: nil)
                         row("App 兼容性", detail: "支持 \(CarPlayCompatibility.appSupportSummary)", good: true)
                         if supported {
-                            row("运行环境", detail: environmentIssue ?? "文件共享与就地打开已开启", good: environmentIssue == nil)
+                            if !model.worseQueryAvailable {
+                                if model.hotd0gRequiresCarrier {
+                                    row("运行环境", detail: environmentIssue ?? "文件共享与就地打开已开启", good: environmentIssue == nil)
+                                } else {
+                                    row("运行环境", detail: "当前系统使用普通 bookmark 授权，无需 FileProvider 载体", good: true)
+                                }
+                            }
                             row("CarPlay 壁纸操作", detail: "当前系统可检测写入通道", good: true)
                             row("写入通道", detail: model.accessChannelStatus, good: accessChannelGood)
                             if checked, let failure = model.hotd0gFailureDetail {

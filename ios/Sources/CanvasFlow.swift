@@ -1244,12 +1244,12 @@ private struct SupportedVersionsView: View {
         List {
             Section("App 安装与使用") {
                 versionRow(CarPlayCompatibility.appSupportSummary, note: "CarVista")
-                versionRow("iOS 15–16", note: "浏览、制作、保存和导出")
             }
             Section {
-                versionRow("iOS 17.0–18.x", note: "Hotd0g")
-                versionRow("iOS 26.0–27.2.x", note: "App Group（worse_query）或 Hotd0g")
-                versionRow("iOS 27.3 及以上", note: "Hotd0g（运行时探测）")
+                versionRow("iOS 15.0–17.x", note: "Hotd0g（无需载体）")
+                versionRow("iOS 18.x", note: "Hotd0g（需 FileProvider 载体）")
+                versionRow("iOS 26.0–27.2.x", note: "App Group（worse_query）或 Hotd0g（需载体）")
+                versionRow("iOS 27.3 及以上", note: "Hotd0g（需 FileProvider 载体）")
             } header: {
                 Text("CarPlay 壁纸操作")
             } footer: {

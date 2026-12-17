@@ -237,8 +237,8 @@ static NSInteger HDProxyArity(Protocol *real, BOOL useReal, NSInteger fallback) 
     return (arity == 2 || arity == 3) ? arity : 3;
 }
 
-/// A bookmark of a path this app can already read. Used both as the probe target
-/// and as the carrier's first step.
+/// 生成路径的普通 bookmark。iOS 15–17 的无载体路由直接把它交给
+/// VoiceShortcuts 解析，不读取或伪造 FileProvider 标识。
 static NSData *HDBookmarkFor(NSString *path, NSString **outError) {
     NSError *bookmarkError = nil;
     NSData *bookmark = [[NSURL fileURLWithPath:path] bookmarkDataWithOptions:0
@@ -250,6 +250,17 @@ static NSData *HDBookmarkFor(NSString *path, NSString **outError) {
                      (long)bookmarkError.code, bookmarkError.localizedDescription ?: @""];
     }
     return bookmark;
+}
+
+BOOL hd_carrier_required_for_major(NSInteger major) {
+    // 上游实测：15/16/17 可解析目标普通 bookmark；18、26 和 27 的
+    // 越权路径授权需要真实 FileProvider 载体提供 bookmark 与 blob。
+    return !(major >= 15 && major <= 17);
+}
+
+BOOL hd_carrier_required(void) {
+    NSInteger major = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
+    return hd_carrier_required_for_major(major);
 }
 
 static BOOL HDResolveWithStrategy(NSData *bookmark, NSString **outPath, NSData **outScope,
@@ -727,6 +738,7 @@ NSDictionary<NSString *, id> *hd_probe(void) {
     NSMutableDictionary *out = [@{
         @"ok": @(passed),
         @"stage": passed ? @"done" : @"connect",
+        @"carrierRequired": @(hd_carrier_required()),
         @"strategy": @(startStrategy),
         @"replyArity": @(startArity),
         @"tokenClass": tokenClass,
@@ -1511,6 +1523,7 @@ static NSDictionary<NSString *, id> *HDGrantFail(NSString *stage, NSString *mess
                                                  NSString *path, NSDate *started) {
     L(@"授权失败（%@）：%@ — %@", stage, path, message);
     return @{ @"ok": @NO, @"stage": stage, @"path": path, @"route": @"",
+              @"carrierRequired": @(hd_carrier_required()),
               @"handle": @(-1), @"tokenClass": @"none", @"tokenBytes": @0,
               @"ms": @([[NSDate date] timeIntervalSinceDate:started] * 1000),
               @"error": message };
@@ -1668,7 +1681,20 @@ NSDictionary<NSString *, id> *hd_grant(NSString *path) {
     BOOL libraryRoute = [canonical isEqualToString:@"/private/var/mobile/Library"]
         || [canonical hasPrefix:@"/private/var/mobile/Library/"];
     NSString *traversal = libraryRoute ? nil : HDTraversalItem(canonical);
-    if (libraryRoute) {
+    BOOL carrierRequired = hd_carrier_required();
+    if (!carrierRequired && (libraryRoute || traversal)) {
+        // 与 WQFiles 的 plain-bookmark 路由一致：普通 bookmark 仍由
+        // siriactionsd 解析并返回 scope，这里只是不伪造 FileProvider 标识。
+        // 不预先要求 lstat 成功；目标是否真正可打开由下面的统一校验决定。
+        NSString *bookmarkError = nil;
+        forged = HDBookmarkFor(canonical, &bookmarkError);
+        if (!forged.length) {
+            return HDGrantFail(@"bookmark", bookmarkError ?: @"目标普通 bookmark 创建失败",
+                               canonical, started);
+        }
+        route = @"direct-bookmark-no-carrier";
+        L(@"iOS 15–17 无载体授权：使用目标普通 bookmark");
+    } else if (libraryRoute) {
         HDCarrier carrier = {0};
         NSString *carrierError = nil;
         if (!HDLoadCarrier(&carrier, &carrierError)) {
@@ -1749,7 +1775,8 @@ NSDictionary<NSString *, id> *hd_grant(NSString *path) {
 
     if (!scope.length) {
         NSMutableDictionary *out = [@{ @"ok": @NO, @"stage": @"resolve", @"path": canonical,
-                                       @"route": route, @"resolvedPath": resolvedPath ?: @"",
+                                       @"route": route, @"carrierRequired": @(carrierRequired),
+                                       @"resolvedPath": resolvedPath ?: @"",
                                        @"handle": @(-1), @"tokenClass": @"none",
                                        @"tokenBytes": @0,
                                        @"ms": @([[NSDate date] timeIntervalSinceDate:started] * 1000) }
@@ -1785,6 +1812,7 @@ NSDictionary<NSString *, id> *hd_grant(NSString *path) {
         @"stage": usable ? @"done" : @"consume",
         @"path": canonical,
         @"route": route,
+        @"carrierRequired": @(carrierRequired),
         @"resolvedPath": resolvedPath ?: @"",
         @"urlMatches": @(matched),
         @"openable": @(opens),

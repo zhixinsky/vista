@@ -11,7 +11,10 @@ NS_ASSUME_NONNULL_BEGIN
 // Whether worse_query can answer on this system at all: published on iOS 26 and
 // gone from 27.3. Later builds use Hotd0g even with an App Group.
 + (BOOL)worseQuerySupported;
-// Cached Hotd0g handshake report (ok, stage, detail, error, ms).
+// Hotd0g 的纯版本载体策略；不会建立 XPC 连接。
++ (BOOL)hotd0gCarrierRequiredForMajor:(NSInteger)major;
+// 缓存的 Hotd0g 握手与目标授权报告（ok、stage、detail、error、ms、
+// carrierRequired、route）。
 + (NSDictionary *)hotd0gProbe:(BOOL)force;
 // How this build is signed (bundleIdentifier, applicationIdentifier,
 // matchesBundle, summary, …). A mismatch is why the service refuses a

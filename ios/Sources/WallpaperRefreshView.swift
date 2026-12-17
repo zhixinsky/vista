@@ -32,7 +32,7 @@ struct CarPlayRestartPrompt: ViewModifier {
         content.alert("重启 CarPlay", isPresented: $isPresented) {
             Button("取消", role: .cancel) {}
             Button("重启") {
-                guard !model.busy, canRestart() else { return }
+                guard model.supportsCarPlaySystem, !model.busy, canRestart() else { return }
                 controller.start()
             }
         } message: {

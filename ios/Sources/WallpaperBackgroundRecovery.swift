@@ -211,7 +211,8 @@ final class WallpaperBackgroundRecovery {
     }
 
     func scheduleIfEligible() {
-        guard registered, !checkingEligibility, schedulingTask == nil else { return }
+        guard CarPlayCompatibility.currentSystemSupportsWallpapers,
+              registered, !checkingEligibility, schedulingTask == nil else { return }
         checkingEligibility = true
         wallpaperWorkQueue.async {
             let eligible = CCEngine.hasWallpaperRecoveryCopies()
@@ -440,7 +441,7 @@ private final class WallpaperConnectionRecovery {
     private var recheckID: UUID?
 
     func start() {
-        guard observers.isEmpty else { return }
+        guard CarPlayCompatibility.currentSystemSupportsWallpapers, observers.isEmpty else { return }
         let center = NotificationCenter.default
         for (name, connected) in [(Notification.Name.EAAccessoryDidConnect, true),
                                   (.EAAccessoryDidDisconnect, false)] {

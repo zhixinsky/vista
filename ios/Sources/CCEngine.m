@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "CCEngine.h"
 #import "WQAccess.h"
+#import "hotd0g.h"
 #import <dlfcn.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <errno.h>
@@ -415,6 +416,9 @@ static NSString *CCRootForPath(NSString *path);
 + (NSString *)appGroup { CCSetup(); return wq_app_group() ?: @""; }
 + (BOOL)accessAvailable { CCSetup(); return wq_access_available(); }
 + (BOOL)worseQuerySupported { return wq_worse_query_supported(); }
++ (BOOL)hotd0gCarrierRequiredForMajor:(NSInteger)major {
+    return hd_carrier_required_for_major(major);
+}
 + (NSString *)accessChannel {
     CCSetup();
     if (wq_app_group().length && wq_worse_query_supported()) return @"App Group + worse_query";
@@ -436,7 +440,7 @@ static NSString *CCRootForPath(NSString *path);
     CCSetup();
     WQScanCancellation *scan = WQScanCancellation.new;
     @synchronized (CCEngine.class) { CCScan = scan; }
-    if (!wq_access_available()) return CCFail(@"当前安装既没有可用的 App Group，也没有可用的 Hotd0g 通道。请换用提供 App Group 的签名方式，或确认设备已登录 iCloud Drive 后重试。");
+    if (!wq_access_available()) return CCFail(@"当前安装既没有可用的 App Group，也没有可用的 Hotd0g 通道。请换用提供 App Group 的签名方式，或根据自检中的 Hotd0g 失败原因处理后重试。");
     CCAllowFullScan = allowFullScan;
     @synchronized (CCRoots) { [CCRoots removeAllObjects]; }
     NSString *remembered = [NSUserDefaults.standardUserDefaults stringForKey:@"CCContainer"];

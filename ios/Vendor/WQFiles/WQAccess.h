@@ -271,9 +271,9 @@ BOOL wq_access_available(void);
 // iOS 26 and stopped at 27.2.x; later builds fall back to Hotd0g even when the
 // App Group got signed in.
 BOOL wq_worse_query_supported(void);
-// Handshake + one real grant on the folder the write path uses, cached briefly.
-// Keys: ok, stage, detail, error, ms. Blocks on the XPC round trips the first
-// time; call off the main thread.
+// 握手 + 对实际写入目录的一次真实授权，带短时间缓存。
+// 字段：ok、stage、detail、error、ms、carrierRequired、route。
+// 首次调用会等待 XPC 往返，必须在主线程外调用。
 NSDictionary<NSString *, id> *wq_hotd0g_probe(NSString *path, BOOL force);
 // How this build was signed, as the bridge reads it. The decisive key is
 // matchesBundle: a re-signed build whose application-identifier points at a
