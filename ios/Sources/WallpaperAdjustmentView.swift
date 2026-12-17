@@ -2,6 +2,8 @@
 import SwiftUI
 
 struct WallpaperAdjustmentView: View {
+    private static let imageCenter = CGPoint(x: 0.5, y: 0.5)
+
     private enum Ratio: String, CaseIterable {
         case free = "自由裁剪", custom = "自定义尺寸", standard = "标准 4:3", wide = "宽屏 16:9", ultrawide = "别克大联屏", buick = "车机全图裁剪"
 
@@ -50,7 +52,7 @@ struct WallpaperAdjustmentView: View {
     @State private var dragStart: Int?
     @State private var failed = false
     @State private var zoom = 1.0
-    @State private var center = CGPoint(x: 0.5, y: 0.5)
+    @State private var center = WallpaperAdjustmentView.imageCenter
     @State private var panStart: CGPoint?
     @State private var cropLocked = false
     @State private var ratio: Ratio = .free
@@ -113,9 +115,20 @@ struct WallpaperAdjustmentView: View {
                                 .buttonStyle(.bordered)
                                 .tint(cropLocked ? .orange : CanvasTheme.accent)
                                 .fixedSize()
-                                Slider(value: $zoom, in: 1...6).accessibilityLabel("预览缩放")
+                                .accessibilityHint(cropLocked ? "解锁后可调整裁剪框" : "锁定后可拖动放大的图片")
+                                Slider(value: Binding(get: { zoom }, set: { value in
+                                    center = Self.imageCenter
+                                    zoom = value
+                                }), in: 1...6)
+                                .accessibilityLabel("预览缩放")
                                 Button("全图") { zoom = 1 }.disabled(zoom == 1)
                             }.font(.subheadline)
+                            if zoom > 1 && !cropLocked {
+                                Text("点按「锁定裁剪」后，即可拖动图片")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                             HStack(spacing: 6) {
                                 Picker("微调边线", selection: Binding(get: { selected }, set: { edge in
                                     selected = edge
@@ -186,13 +199,6 @@ struct WallpaperAdjustmentView: View {
                         save(crop, color)
                         dismiss()
                     }.disabled(crop == nil)
-                }
-            }
-            .onCompatibleChange(of: zoom) { previous, current in
-                if current == 1 {
-                    center = CGPoint(x: 0.5, y: 0.5)
-                } else if previous == 1 {
-                    focusSelectedEdge()
                 }
             }
             .task {
@@ -424,7 +430,7 @@ struct WallpaperAdjustmentView: View {
     private func viewport(_ image: UIImage, crop: WallpaperPixelCrop, viewportSize: CGSize) -> some View {
         let fit = CropGeometry.fit(source: pixels, target: viewportSize).size
         let size = CGSize(width: fit.width * zoom, height: fit.height * zoom)
-        let focus = zoom > 1 ? clampedCenter(center) : CGPoint(x: 0.5, y: 0.5)
+        let focus = zoom > 1 ? clampedCenter(center) : Self.imageCenter
         return Color.clear
             .frame(width: viewportSize.width, height: viewportSize.height)
             .overlay(alignment: .topLeading) {
