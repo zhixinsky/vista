@@ -25,7 +25,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: local.carvista
         INFOPLIST_KEY_CFBundleDisplayName: CarVista
         INFOPLIST_FILE: Info.plist
-        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: '将裁剪和校色后的壁纸保存到你的相册。'
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: '将壁纸和自检长图保存到你的相册。'
         INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking: YES
         MARKETING_VERSION: '1.2.3'
         CURRENT_PROJECT_VERSION: '113'

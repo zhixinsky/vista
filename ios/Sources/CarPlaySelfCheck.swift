@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Photos
 
 
 struct CarPlayStatusCard: View {
@@ -114,6 +115,8 @@ struct CarPlaySelfCheckView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var copiedSigning = false
+    @State private var savingReport = false
+    @State private var saveReportMessage: String?
     private let cyan = CanvasTheme.accent
     private var supported: Bool { model.supportsCarPlaySystem }
     private var result: [String: Any] { model.selfCheckResult ?? [:] }
@@ -183,86 +186,163 @@ struct CarPlaySelfCheckView: View {
     }
     var body: some View {
         CompatibleNavigation {
-            ScrollView {
-                VStack(spacing: 22) {
-                    if supported {
-                        CarPlayRadarHeader(scanning: model.selfChecking, ready: ready, checked: checked,
-                                           hasPreviousCheck: model.lastSelfCheckDate != nil)
-                            .padding(.top, 12)
-                    }
-                    VStack(spacing: 0) {
-                        row("设备信息", detail: deviceDescription, good: true)
-                        row("CarVista 版本", detail: model.appVersion, good: true)
-                        row("iOS 系统", detail: "iOS \(UIDevice.current.systemVersion)", good: supported)
-                        row("App 兼容性", detail: "支持 \(CarPlayCompatibility.appSupportSummary)", good: true)
-                        if supported {
-                            if !model.worseQueryAvailable {
-                                if model.hotd0gRequiresCarrier {
-                                    row("运行环境", detail: environmentIssue ?? "文件共享与就地打开已开启", good: environmentIssue == nil)
-                                } else {
-                                    row("运行环境", detail: "当前系统使用普通 bookmark 授权，无需 FileProvider 载体", good: true)
-                                }
-                            }
-                            row("CarPlay 壁纸操作", detail: "当前系统可检测写入通道", good: true)
-                            row("写入通道", detail: model.accessChannelStatus, good: accessChannelGood)
-                            if checked, let failure = model.hotd0gFailureDetail {
-                                // The stage names the step that refused: carrier means
-                                // the FileProvider bookmark is missing, resolve means
-                                // the daemon answered but handed back no scope.
-                                row("最近授权失败", detail: failure, good: false)
-                            }
-                            if !model.worseQueryAvailable {
-                                row("签名匹配", detail: model.signingStatus, good: model.signingMatches,
-                                    copy: model.signingMatches == true ? nil : model.signingSuggestedBundleID)
-                            }
-                            row("实际访问权限", detail: accessDetail, good: checked ? readable : nil)
-                            row("CarPlay 容器", detail: checked ? model.root.isEmpty ? "未定位，请重新检测" : "已定位并确认身份" : "等待检索", good: checked ? !model.root.isEmpty : nil)
-                            row("壁纸缓存", detail: cacheDetail,
-                                good: checked ? model.hasRequiredCacheColors : nil)
-                        } else {
-                            row("CarPlay 壁纸操作", detail: model.accessPreparationMessage, good: false)
-                            row("写入通道", detail: "未检测", good: nil)
-                            row("壁纸缓存", detail: "未检测", good: nil)
-                            row("可用功能", detail: CarPlayCompatibility.olderSystemFeatures, good: true)
-                        }
-                    }.background(Color.white, in: RoundedRectangle(cornerRadius: 20))
-                    if supported && checked && !ready && !model.hasRequiredCacheColors {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label("下一步", systemImage: "arrow.right.circle").font(.headline)
-                            Text((result["message"] as? String).flatMap { result["ok"] as? Bool == false ? $0 : nil } ?? (!model.hasAccessBackend ? model.accessPreparationMessage : "请连接 CarPlay，在车机设置中切换不同颜色的系统壁纸，再返回重新检测。"))
-                                .font(.subheadline).foregroundStyle(.secondary)
-                            if model.hasAccessBackend && count == 0 {
-                                Button("继续定位容器") { model.scan(deep: true) }.disabled(model.busy)
-                                Text("首次完整定位可能需要数分钟，完成后请重新自检。 ").font(.caption)
-                            }
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(18).background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
-                    }
-                    if supported {
-                        Text("自检检查手机内的访问与文件状态；车机是否显示新壁纸，需要连接后确认。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }.padding(20).frame(maxWidth: 680).frame(maxWidth: .infinity)
-            }
+            ScrollView { reportContent }
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             .foregroundStyle(.primary).tint(cyan)
             .navigationTitle("CarPlay 自检").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("关闭") { dismiss() } }
             .safeAreaInset(edge: .bottom) {
                 if supported {
-                    HStack {
+                    HStack(spacing: 12) {
                         Button(model.selfChecking ? "正在检测…" : "重新检测") { start() }
-                            .buttonStyle(.borderedProminent).disabled(model.busy || model.selfChecking)
+                            .buttonStyle(.borderedProminent)
+                            .frame(maxWidth: .infinity)
+                            .disabled(model.busy || model.selfChecking || savingReport)
+                        Button { saveReport() } label: {
+                            Label(savingReport ? "正在保存…" : "保存长图", systemImage: "square.and.arrow.down")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(model.selfChecking || savingReport)
+                        .accessibilityLabel("保存完整自检图片到相册")
                     }.padding().frame(maxWidth: .infinity).background(.ultraThinMaterial)
                 }
             }
             .task { if supported { start() } }
+            .alert("保存自检长图", isPresented: Binding(
+                get: { saveReportMessage != nil },
+                set: { if !$0 { saveReportMessage = nil } }
+            )) {
+                Button("好", role: .cancel) { saveReportMessage = nil }
+            } message: {
+                Text(saveReportMessage ?? "")
+            }
             .preferredColorScheme(.light)
         }
+    }
+    // 屏幕上的 ScrollView 与离屏长图共用这份内容，确保未滚动到的检查项也会导出。
+    @ViewBuilder private var reportContent: some View {
+        VStack(spacing: 22) {
+            if supported {
+                CarPlayRadarHeader(scanning: model.selfChecking, ready: ready, checked: checked,
+                                   hasPreviousCheck: model.lastSelfCheckDate != nil)
+                    .padding(.top, 12)
+            }
+            VStack(spacing: 0) {
+                row("设备信息", detail: deviceDescription, good: true)
+                row("CarVista 版本", detail: model.appVersion, good: true)
+                row("iOS 系统", detail: "iOS \(UIDevice.current.systemVersion)", good: supported)
+                row("App 兼容性", detail: "支持 \(CarPlayCompatibility.appSupportSummary)", good: true)
+                if supported {
+                    if !model.worseQueryAvailable {
+                        if model.hotd0gRequiresCarrier {
+                            row("运行环境", detail: environmentIssue ?? "文件共享与就地打开已开启", good: environmentIssue == nil)
+                        } else {
+                            row("运行环境", detail: "当前系统使用普通 bookmark 授权，无需 FileProvider 载体", good: true)
+                        }
+                    }
+                    row("CarPlay 壁纸操作", detail: "当前系统可检测写入通道", good: true)
+                    row("写入通道", detail: model.accessChannelStatus, good: accessChannelGood)
+                    if checked, let failure = model.hotd0gFailureDetail {
+                        // The stage names the step that refused: carrier means
+                        // the FileProvider bookmark is missing, resolve means
+                        // the daemon answered but handed back no scope.
+                        row("最近授权失败", detail: failure, good: false)
+                    }
+                    if !model.worseQueryAvailable {
+                        row("签名匹配", detail: model.signingStatus, good: model.signingMatches,
+                            copy: model.signingMatches == true ? nil : model.signingSuggestedBundleID)
+                    }
+                    row("实际访问权限", detail: accessDetail, good: checked ? readable : nil)
+                    row("CarPlay 容器", detail: checked ? model.root.isEmpty ? "未定位，请重新检测" : "已定位并确认身份" : "等待检索", good: checked ? !model.root.isEmpty : nil)
+                    row("壁纸缓存", detail: cacheDetail,
+                        good: checked ? model.hasRequiredCacheColors : nil)
+                } else {
+                    row("CarPlay 壁纸操作", detail: model.accessPreparationMessage, good: false)
+                    row("写入通道", detail: "未检测", good: nil)
+                    row("壁纸缓存", detail: "未检测", good: nil)
+                    row("可用功能", detail: CarPlayCompatibility.olderSystemFeatures, good: true)
+                }
+            }.background(Color.white, in: RoundedRectangle(cornerRadius: 20))
+            if supported && checked && !ready && !model.hasRequiredCacheColors {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("下一步", systemImage: "arrow.right.circle").font(.headline)
+                    Text((result["message"] as? String).flatMap { result["ok"] as? Bool == false ? $0 : nil } ?? (!model.hasAccessBackend ? model.accessPreparationMessage : "请连接 CarPlay，在车机设置中切换不同颜色的系统壁纸，再返回重新检测。"))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    if model.hasAccessBackend && count == 0 {
+                        Button("继续定位容器") { model.scan(deep: true) }.disabled(model.busy)
+                        Text("首次完整定位可能需要数分钟，完成后请重新自检。 ").font(.caption)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(18).background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
+            }
+            if supported {
+                Text("自检检查手机内的访问与文件状态；车机是否显示新壁纸，需要连接后确认。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.padding(20).frame(maxWidth: 680).frame(maxWidth: .infinity)
     }
     private var deviceDescription: String {
         IPhoneModelNames.byIdentifier[ServiceClient.machine] ?? UIDevice.current.model
     }
     private func start() { copiedSigning = false; model.runSelfCheck() }
+    private func saveReport() {
+        guard !savingReport else { return }
+        savingReport = true
+        guard let image = renderReportImage() else {
+            savingReport = false
+            saveReportMessage = "无法生成完整自检图片，请重新打开自检页后再试。"
+            return
+        }
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+                DispatchQueue.main.async {
+                    savingReport = false
+                    saveReportMessage = "请在系统设置中允许 CarVista 添加照片，然后再保存。"
+                }
+                return
+            }
+            PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            } completionHandler: { success, error in
+                DispatchQueue.main.async {
+                    savingReport = false
+                    saveReportMessage = success
+                        ? "完整自检长图已保存到相册，可以发送给开发者。"
+                        : "保存失败：\(error?.localizedDescription ?? "请重试")"
+                }
+            }
+        }
+    }
+    private func renderReportImage() -> UIImage? {
+        let exportContent = reportContent
+            .background(Color(uiColor: .systemGroupedBackground))
+            .foregroundStyle(.primary).tint(cyan)
+            .environment(\.accessibilityReduceMotion, true)
+            .environmentObject(model)
+            .preferredColorScheme(.light)
+        let controller = UIHostingController(rootView: exportContent)
+        controller.view.backgroundColor = .systemGroupedBackground
+        let width = max(UIScreen.main.bounds.width, 320)
+        let fitting = controller.sizeThatFits(in: CGSize(
+            width: width, height: CGFloat.greatestFiniteMagnitude
+        ))
+        guard fitting.height.isFinite, fitting.height > 0 else { return nil }
+        let size = CGSize(width: width, height: fitting.height)
+        controller.view.frame = CGRect(origin: .zero, size: size)
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = UIScreen.main.scale
+        format.opaque = true
+        format.preferredRange = .standard
+        var rendered = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            rendered = controller.view.drawHierarchy(
+                in: controller.view.bounds, afterScreenUpdates: true
+            )
+        }
+        return rendered ? image : nil
+    }
     private func row(_ title: String, detail: String, good: Bool?, copy: String? = nil) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
