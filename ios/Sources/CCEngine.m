@@ -479,6 +479,21 @@ static NSString *CCRootForPath(NSString *path);
         if (CCNoteConfirms(canonical)) [candidates insertObject:canonical atIndex:0];
         else [candidates addObject:canonical];
     }
+    // Clearing Library/Caches also deletes the one folder that proved the
+    // container's shape, and 27.3 has no query channel left to name it, so both
+    // cheap proofs above miss on a container that is still there. The container's
+    // own com.apple.containermanager.identifier xattr still answers; read it only
+    // after every other proof has failed, and stop at the first match so a normal
+    // locate never pays for a per-container round trip.
+    if (!candidates.count && !CCRoots.count) {
+        for (NSString *path in paths) {
+            if (![wq_container_label(path) isEqualToString:CCIdentifier]) continue;
+            if (!CCRegisterRoot(path)) continue;
+            [candidates addObject:CCCanonical(path)];
+            wq_log(@"scan: container %@ identified by its identifier attribute", path.lastPathComponent);
+            break;
+        }
+    }
     if (!candidates.count && !CCRoots.count) {
         NSArray *names = wq_list(CCParent, NULL);
         wq_log(@"scan: %@ listed %lu children (parent grant %@)", CCParent,
