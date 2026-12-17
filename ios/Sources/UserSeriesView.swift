@@ -16,6 +16,15 @@ struct UploadedSeries: Decodable, Identifiable {
     let author: String
     let parent_id: String?
     let published: Int
+    let owner_published: Int?
+    var ownerEnabled: Bool { (owner_published ?? 1) == 1 }
+    var approvedCount: Int { items.filter { $0.published == 1 }.count }
+    var status: String {
+        if published == 0 { return "管理员已下架" }
+        if !ownerEnabled { return "未上架" }
+        if approvedCount == 0 { return "等待壁纸上架" }
+        return "已上架"
+    }
     let items: [Asset]
 }
 
@@ -23,10 +32,9 @@ struct UserSeriesView: View {
     let parentID: String?
     let preferredSeriesID: String?
     @Environment(\.dismiss) private var dismiss
+    @State private var page = Page.series
+    @State private var uploadBack = Page.series
     @State private var series: [UploadedSeries] = []
-    @State private var selectedID: String?
-    @State private var creating = false
-    @State private var editing = false
     @State private var loaded = false
     @State private var picking = false
     @State private var busy = false
@@ -36,10 +44,27 @@ struct UserSeriesView: View {
     @State private var photos: [NSItemProvider] = []
     @State private var message: String?
     @State private var deletion: Deletion?
+    @State private var preview: Preview?
+    @State private var filter = AssetFilter.all
 
     init(parentID: String? = nil, preferredSeriesID: String? = nil) {
         self.parentID = parentID
         self.preferredSeriesID = preferredSeriesID
+    }
+
+    private enum Page: Equatable {
+        case series, create, detail(String), edit(String), upload(String)
+    }
+
+    private enum AssetFilter: String, CaseIterable, Identifiable, Hashable {
+        case all = "全部"
+        case approved = "后台已上架"
+        case pending = "后台未上架"
+        var id: Self { self }
+
+        func includes(_ asset: UploadedSeries.Asset) -> Bool {
+            self == .all || (asset.published == 1) == (self == .approved)
+        }
     }
 
     private struct Deletion {
@@ -48,54 +73,72 @@ struct UserSeriesView: View {
         let label: String
     }
 
-    private var selected: UploadedSeries? { series.first { $0.id == selectedID } }
+    private struct Preview: Identifiable {
+        let seriesID: String
+        let asset: UploadedSeries.Asset
+        var id: String { asset.id }
+    }
+
+    private var uploadEntry: Bool { parentID != nil }
+    private var visibleSeries: [UploadedSeries] {
+        let matching = series.filter { parentID == nil || $0.parent_id == parentID }
+        guard let preferred = matching.first(where: { $0.id == preferredSeriesID }) else { return matching }
+        return [preferred] + matching.filter { $0.id != preferred.id }
+    }
+
     private var hasDetails: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var pageTitle: String {
+        switch page {
+        case .series: return uploadEntry ? "上传壁纸" : "管理上传壁纸"
+        case .create: return "新建系列"
+        case .detail(let id): return series.first(where: { $0.id == id })?.title ?? "管理系列"
+        case .edit: return "编辑系列"
+        case .upload: return "添加壁纸"
+        }
+    }
+
     var body: some View {
         NavigationView {
             Form {
-                if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
-                if !loaded && busy { ProgressView("正在加载系列…") }
-                if !loaded && !busy { Button("重试") { Task { await load() } } }
-                if loaded { seriesList }
-                if creating || editing { metadataFields }
-                if !editing && !creating && selected != nil {
-                    Section("上传壁纸") {
-                        Button("选择照片") { picking = true }
-                        if !photos.isEmpty {
-                            Button("提交 \(photos.count) 张壁纸") { Task { await upload() } }
-                        }
-                    }
+                if let message {
+                    Section { Text(message).font(.footnote) }
                 }
-                if let selected, !editing { details(selected) }
+                content
             }
             .disabled(busy)
-            .navigationTitle(parentID == nil ? "我上传的系列" : "上传壁纸")
+            .navigationTitle(pageTitle)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("完成") { dismiss() }.disabled(busy) }
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if page != .series {
+                        Button { goBack() } label: { Label("返回", systemImage: "chevron.left") }
+                            .disabled(busy)
+                    }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("完成") { dismiss() }.disabled(busy)
+                }
+            }
             .task { await load() }
+            .refreshable { await perform { try await refresh() } }
             .sheet(isPresented: $picking) {
                 SeriesPhotoPicker { selection in
                     picking = false
-                    if !selection.isEmpty { photos = selection }
+                    if !selection.isEmpty { photos = selection; message = nil }
                 }
+            }
+            .sheet(item: $preview) { item in
+                SeriesAssetPreview(seriesID: item.seriesID, asset: item.asset)
             }
             .alert("删除内容", isPresented: Binding(
                 get: { deletion != nil },
                 set: { if !$0 { deletion = nil } }
             ), presenting: deletion) { item in
-                Button("删除", role: .destructive) {
-                    Task {
-                        await perform {
-                            try await ServiceClient.shared.deleteSeries(item.seriesID, assetID: item.assetID)
-                            if item.assetID == nil { select(nil) }
-                            try await refresh()
-                        }
-                    }
-                }
+                Button("删除", role: .destructive) { Task { await remove(item) } }
                 Button("取消", role: .cancel) {}
             } message: { item in
                 Text(item.assetID == nil ? "将删除「\(item.label)」及其中的全部壁纸。" : "将删除「\(item.label)」。")
@@ -105,95 +148,192 @@ struct UserSeriesView: View {
         .interactiveDismissDisabled(busy)
     }
 
-    private var visibleSeries: [UploadedSeries] {
-        series.filter { parentID == nil || $0.parent_id == parentID }
+    @ViewBuilder
+    private var content: some View {
+        switch page {
+        case .series:
+            if loaded { seriesList }
+            else if busy { ProgressView("正在加载系列…") }
+            else { Button("重新加载") { Task { await load() } } }
+        case .create:
+            metadataFields
+            Section {
+                Button("创建系列") { Task { await create(andUpload: false) } }.disabled(!hasDetails)
+                if uploadEntry {
+                    Button("创建并添加壁纸") { Task { await create(andUpload: true) } }.disabled(!hasDetails)
+                }
+            } footer: {
+                Text("新系列默认未上架。你可以稍后在「管理上传壁纸」添加照片并上架。")
+            }
+        case .detail(let id):
+            if let item = series.first(where: { $0.id == id }) { details(item) }
+        case .edit(let id):
+            metadataFields
+            Section {
+                Button("保存修改") { Task { await saveMetadata(id) } }.disabled(!hasDetails)
+            } footer: {
+                Text("更改系列名或署名后，壁纸需要重新由后台审核。")
+            }
+        case .upload(let id):
+            if let item = series.first(where: { $0.id == id }) { uploadForm(item) }
+        }
     }
 
     private var seriesList: some View {
-        Section("我的系列（\(series.count) / 3）") {
+        Section {
+            if visibleSeries.isEmpty {
+                Text("还没有创建系列").foregroundStyle(.secondary)
+            }
             ForEach(visibleSeries) { item in
-                Button { select(item.id) } label: {
+                Button {
+                    if uploadEntry { beginUpload(item.id, back: .series) }
+                    else { showDetails(item.id) }
+                } label: {
                     HStack {
-                        Text(item.title)
-                        Spacer()
-                        if item.items.isEmpty {
-                            Text("待上传").font(.caption).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.title).foregroundStyle(.primary)
+                            Text("\(item.items.count) 张 · \(item.status)")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
-                        if item.id == selectedID { Image(systemName: "checkmark") }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
-            if series.count < 3 && !creating {
-                Button("新建系列") { select(nil); creating = true }
-            } else if series.count >= 3 && visibleSeries.isEmpty {
-                Text("已使用全部系列名额。")
-                    .foregroundStyle(.secondary)
+            if series.count < 3 {
+                Button {
+                    title = ""
+                    author = ""
+                    uploadKey = UUID()
+                    show(.create)
+                } label: { Label("新建系列", systemImage: "plus") }
             }
+        } header: {
+            Text(uploadEntry ? "选择上传到哪个系列" : "我的系列")
+        } footer: {
+            Text("已使用 \(series.count) / 3 个系列名额")
         }
     }
 
     private var metadataFields: some View {
-        Section(creating ? "新建系列" : "编辑系列") {
-            TextField("作者", text: $author)
+        Section("系列资料") {
             TextField("系列名称", text: $title)
-            if editing, let selected {
-                Button("保存并重新提交审核") {
-                    Task {
-                        await perform {
-                            try await ServiceClient.shared.renameSeries(selected.id, title: title, author: author)
-                            editing = false
-                            try await refresh()
-                        }
-                    }
-                }.disabled(!hasDetails)
-                Button("取消") { editing = false }
-            } else if creating {
-                Button("创建系列") { Task { await create() } }.disabled(!hasDetails)
-                Button("取消") { creating = false }
-            }
+                .onCompatibleChange(of: title) { _, value in
+                    if value.count > 60 { title = String(value.prefix(60)) }
+                }
+            TextField("作者署名", text: $author)
+                .onCompatibleChange(of: author) { _, value in
+                    if value.count > 40 { author = String(value.prefix(40)) }
+                }
         }
     }
 
+    @ViewBuilder
     private func details(_ item: UploadedSeries) -> some View {
         Section {
-            Text("作者：\(item.author)")
-            if item.published == 0 { Text("系列已下架").foregroundStyle(.secondary) }
-            ForEach(item.items) { asset in
-                HStack {
-                    UploadedSeriesThumbnail(seriesID: item.id, assetID: asset.id)
-                    VStack(alignment: .leading) {
-                        Text(asset.title)
-                        Text(asset.published == 0 ? "未上架" : (item.published == 0 ? "随系列下架" : "已上架"))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(role: .destructive) {
-                        deletion = Deletion(seriesID: item.id, assetID: asset.id, label: asset.title)
-                    } label: { Image(systemName: "trash") }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("删除\(asset.title)")
+            LabeledSeriesValue(label: "作者", value: item.author)
+            LabeledSeriesValue(label: "公开状态", value: item.status)
+            Button(item.ownerEnabled ? "下架系列" : "上架系列") {
+                Task { await changeVisibility(item) }
+            }.disabled(item.published == 0 && !item.ownerEnabled)
+        } footer: {
+            if item.published == 0 {
+                Text("管理员已下架此系列，重新公开需要管理员处理。")
+            } else {
+                Text("系列上架后，只有后台已上架的壁纸会公开。下架会隐藏整个系列。")
+            }
+        }
+        Section {
+            Button { beginUpload(item.id, back: .detail(item.id)) } label: {
+                Label("添加壁纸", systemImage: "plus")
+            }
+            if !item.items.isEmpty {
+                Picker("显示壁纸", selection: $filter) {
+                    ForEach(AssetFilter.allCases) { Text($0.rawValue).tag($0) }
                 }
             }
-            Button("编辑系列") {
-                editing = true
+            let shown = item.items.filter { filter.includes($0) }
+            if shown.isEmpty {
+                Text(item.items.isEmpty ? "还没有上传壁纸" : "没有符合条件的壁纸").foregroundStyle(.secondary)
+            }
+            ForEach(shown) { asset in
+                Button {
+                    preview = Preview(seriesID: item.id, asset: asset)
+                } label: {
+                    HStack {
+                        UploadedSeriesThumbnail(seriesID: item.id, assetID: asset.id)
+                        VStack(alignment: .leading) {
+                            Text(asset.title).foregroundStyle(.primary)
+                            Text(asset.published == 0 ? "后台未上架" : "后台已上架")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .swipeActions {
+                    Button(role: .destructive) {
+                        deletion = Deletion(seriesID: item.id, assetID: asset.id, label: asset.title)
+                    } label: { Label("删除壁纸", systemImage: "trash") }
+                }
+                .contextMenu {
+                    Button(role: .destructive) {
+                        deletion = Deletion(seriesID: item.id, assetID: asset.id, label: asset.title)
+                    } label: { Label("删除壁纸", systemImage: "trash") }
+                }
+            }
+        } header: {
+            Text("壁纸（\(item.items.count) 张）")
+        }
+        Section("系列设置") {
+            Button("编辑系列资料") {
                 title = item.title
                 author = item.author
+                show(.edit(item.id))
             }
             Button("删除系列", role: .destructive) {
                 deletion = Deletion(seriesID: item.id, assetID: nil, label: item.title)
             }
-        } header: { Text(item.title) }
+        }
     }
 
-    private func select(_ id: String?) {
-        selectedID = id
-        creating = false
-        editing = false
-        photos = []
-        title = ""
-        author = ""
-        uploadKey = UUID()
+    private func uploadForm(_ item: UploadedSeries) -> some View {
+        Section {
+            LabeledSeriesValue(label: "上传到", value: item.title)
+            Button(photos.isEmpty ? "选择照片" : "重新选择照片") { picking = true }
+            if !photos.isEmpty {
+                Button("提交 \(photos.count) 张壁纸") { Task { await upload(to: item.id) } }
+                Button("清除选择") { photos = []; message = nil }
+            }
+        } footer: {
+            Text("每次最多选 20 张。上传成功后，壁纸会等待后台审核。")
+        }
+    }
+
+    private func show(_ destination: Page) {
+        page = destination
         message = nil
+    }
+
+    private func showDetails(_ id: String) {
+        filter = .all
+        show(.detail(id))
+    }
+
+    private func beginUpload(_ id: String, back: Page) {
+        uploadBack = back
+        photos = []
+        show(.upload(id))
+    }
+
+    private func goBack() {
+        switch page {
+        case .upload:
+            photos = []
+            show(uploadBack)
+        case .edit(let id): show(.detail(id))
+        default: show(.series)
+        }
     }
 
     private func refresh() async throws {
@@ -203,13 +343,7 @@ struct UserSeriesView: View {
 
     private func load() async {
         guard !loaded else { return }
-        await perform {
-            try await refresh()
-            if parentID != nil {
-                selectedID = visibleSeries.first(where: { $0.id == preferredSeriesID })?.id ?? visibleSeries.first?.id
-                creating = selectedID == nil && series.count < 3
-            }
-        }
+        await perform { try await refresh() }
     }
 
     private func perform(_ action: () async throws -> Void) async {
@@ -221,17 +355,40 @@ struct UserSeriesView: View {
         catch { message = error.localizedDescription }
     }
 
-    private func create() async {
+    private func create(andUpload: Bool) async {
         await perform {
             let id = try await ServiceClient.shared.createSeries(parentID: parentID, title: title, author: author, uploadKey: uploadKey)
-            select(id)
             try await refresh()
-            message = "系列已创建，可以现在上传，也可以稍后在「我的壁纸」补图。"
+            if andUpload { beginUpload(id, back: .series) }
+            else if uploadEntry { show(.series); message = "系列已创建，当前未上架。" }
+            else { showDetails(id) }
         }
     }
 
-    private func upload() async {
-        guard let selectedID else { return }
+    private func saveMetadata(_ id: String) async {
+        await perform {
+            try await ServiceClient.shared.renameSeries(id, title: title, author: author)
+            try await refresh()
+            show(.detail(id))
+        }
+    }
+
+    private func changeVisibility(_ item: UploadedSeries) async {
+        await perform {
+            try await ServiceClient.shared.setSeriesVisibility(item.id, published: !item.ownerEnabled)
+            try await refresh()
+        }
+    }
+
+    private func remove(_ item: Deletion) async {
+        await perform {
+            try await ServiceClient.shared.deleteSeries(item.seriesID, assetID: item.assetID)
+            try await refresh()
+            if item.assetID == nil { show(.series) }
+        }
+    }
+
+    private func upload(to id: String) async {
         await perform {
             var failures: [NSItemProvider] = []
             var lastError: String?
@@ -241,18 +398,21 @@ struct UserSeriesView: View {
                 do {
                     let data = try await imageData(provider)
                     let filename = "wallpaper-\(UUID().uuidString.prefix(8)).jpg"
-                    try await ServiceClient.shared.uploadSeriesPhoto(data, filename: filename, seriesID: selectedID)
+                    try await ServiceClient.shared.uploadSeriesPhoto(data, filename: filename, seriesID: id)
                 } catch {
                     failures.append(provider)
                     lastError = error.localizedDescription
                 }
             }
             photos = failures
-            try await refresh()
             let succeeded = batch.count - failures.count
-            message = failures.isEmpty
-                ? "已提交 \(succeeded) 张，等待上架。"
-                : "已提交 \(succeeded) 张，\(failures.count) 张可重试。\(lastError ?? "")"
+            if failures.isEmpty {
+                try await refresh()
+                show(uploadBack)
+                message = "已提交 \(succeeded) 张壁纸，等待后台审核。"
+            } else {
+                message = "已提交 \(succeeded) 张，\(failures.count) 张可重试。\(lastError ?? "")"
+            }
         }
     }
 
@@ -274,6 +434,57 @@ struct UserSeriesView: View {
             throw CocoaError(.fileReadCorruptFile)
         }
         return jpeg
+    }
+}
+
+private struct LabeledSeriesValue: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        HStack {
+            Text(label)
+            Spacer()
+            Text(value).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct SeriesAssetPreview: View {
+    let seriesID: String
+    let asset: UploadedSeries.Asset
+    @Environment(\.dismiss) private var dismiss
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        NavigationView {
+            Group {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else if failed {
+                    Button("重新加载预览") { Task { await load() } }
+                } else {
+                    ProgressView("正在加载预览…")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle(asset.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("关闭") { dismiss() } }
+            .task { await load() }
+        }.navigationViewStyle(.stack)
+    }
+
+    private func load() async {
+        failed = false
+        if let data = try? await ServiceClient.shared.seriesPreview(seriesID, assetID: asset.id),
+           let preview = UIImage(data: data) {
+            image = preview
+        } else {
+            failed = true
+        }
     }
 }
 

@@ -148,7 +148,7 @@ struct CanvasHistoryView: View {
     var body: some View {
         List {
             Button { showingUploadedSeries = true } label: {
-                Label("我上传的系列", systemImage: "rectangle.stack")
+                Label("管理上传壁纸", systemImage: "rectangle.stack")
             }
             if model.collections.isEmpty {
                 Section {

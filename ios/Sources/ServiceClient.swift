@@ -217,6 +217,11 @@ actor ServiceClient {
         _ = try await seriesRequest("/\(id)", method: "PATCH", body: body, contentType: "application/json")
     }
 
+    func setSeriesVisibility(_ id: String, published: Bool) async throws {
+        let body = try JSONEncoder().encode(["published": published])
+        _ = try await seriesRequest("/\(id)/visibility", method: "PATCH", body: body, contentType: "application/json")
+    }
+
     func deleteSeries(_ id: String, assetID: String? = nil) async throws {
         let suffix = assetID.map { "/assets/\($0)" } ?? ""
         _ = try await seriesRequest("/\(id)\(suffix)", method: "DELETE")
