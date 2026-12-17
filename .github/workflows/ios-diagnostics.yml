@@ -2,7 +2,7 @@ name: Build CarVista IPA
 on:
   workflow_dispatch:
   push:
-    branches: [Hotd0g]
+    branches: [Hotd0g, IOS15]
 permissions:
   contents: read
 jobs:

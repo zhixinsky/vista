@@ -159,7 +159,9 @@ struct AppUpdateView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { if !prompted { await updates.check() } }
         .toolbar {
-            if prompted { ToolbarItem(placement: .confirmationAction) { Button("稍后") { updates.postponeUpdate() } } }
+            ToolbarItem(placement: .confirmationAction) {
+                if prompted { Button("稍后") { updates.postponeUpdate() } }
+            }
         }
     }
 }

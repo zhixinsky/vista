@@ -71,8 +71,14 @@ struct WallpaperBackgroundRecoveryView: View {
                     Button {
                         if notificationStatus == .notDetermined {
                             requestNotifications()
-                        } else if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
-                            UIApplication.shared.open(url)
+                        } else {
+                            let settingsURL: String
+                            if #available(iOS 16, *) {
+                                settingsURL = UIApplication.openNotificationSettingsURLString
+                            } else {
+                                settingsURL = UIApplication.openSettingsURLString
+                            }
+                            if let url = URL(string: settingsURL) { UIApplication.shared.open(url) }
                         }
                     } label: {
                         Label(notificationStatus == .notDetermined ? "开启补回通知" : "管理补回通知", systemImage: "bell")

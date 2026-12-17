@@ -8,7 +8,7 @@ final class CropOrientationSession {
     private var previous = UIInterfaceOrientation.unknown
 
     func enter(_ scene: UIWindowScene) {
-        guard self.scene == nil else { return }
+        guard #available(iOS 16, *), self.scene == nil else { return }
         self.scene = scene
         previous = scene.interfaceOrientation
         guard !previous.isLandscape else { return }
@@ -17,7 +17,7 @@ final class CropOrientationSession {
 
     func restore() {
         defer { scene = nil; previous = .unknown }
-        guard let scene, scene.interfaceOrientation != previous else { return }
+        guard #available(iOS 16, *), let scene, scene.interfaceOrientation != previous else { return }
         let mask: UIInterfaceOrientationMask
         switch previous {
         case .portrait: mask = .portrait

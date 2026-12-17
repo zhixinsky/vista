@@ -435,7 +435,7 @@ struct WallpaperDetailView: View {
                                         .frame(maxWidth: .infinity, minHeight: 48)
                                     Divider().frame(height: 48)
                                     Button("完成") { showShareCode = false }
-                                        .fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 48)
+                                        .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 48)
                                 }
                             }.buttonStyle(.plain)
                         }
@@ -1153,7 +1153,7 @@ struct CanvasGuideView: View {
                 }
                 Text("你可以随时在“设置”里重新打开此指南。").font(.footnote).foregroundStyle(.secondary)
             }.navigationTitle("使用指南").navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("知道了") { dismiss() }.fontWeight(.semibold).accessibilityIdentifier("guide.done") }
+                .toolbar { Button("知道了") { dismiss() }.font(.body.weight(.semibold)).accessibilityIdentifier("guide.done") }
         }.tint(CanvasTheme.accent)
     }
 }
