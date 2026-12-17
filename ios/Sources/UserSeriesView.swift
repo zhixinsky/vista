@@ -16,7 +16,6 @@ struct UploadedSeries: Decodable, Identifiable {
     let id: String
     let title: String
     let author: String
-    let parent_id: String?
     let published: Int
     let owner_published: Int?
     var ownerEnabled: Bool { (owner_published ?? 1) == 1 }
@@ -32,11 +31,9 @@ struct UploadedSeries: Decodable, Identifiable {
 }
 
 struct UserSeriesView: View {
-    let parentID: String?
-    let preferredSeriesID: String?
+    let creationParentID: String?
     @Environment(\.dismiss) private var dismiss
     @State private var page = Page.series
-    @State private var uploadBack = Page.series
     @State private var series: [UploadedSeries] = []
     @State private var loaded = false
     @State private var picking = false
@@ -50,9 +47,8 @@ struct UserSeriesView: View {
     @State private var preview: Preview?
     @State private var filter = AssetFilter.all
 
-    init(parentID: String? = nil, preferredSeriesID: String? = nil) {
-        self.parentID = parentID
-        self.preferredSeriesID = preferredSeriesID
+    init(creationParentID: String? = nil) {
+        self.creationParentID = creationParentID
     }
 
     private enum Page: Equatable {
@@ -82,13 +78,6 @@ struct UserSeriesView: View {
         var id: String { asset.id }
     }
 
-    private var uploadEntry: Bool { parentID != nil }
-    private var visibleSeries: [UploadedSeries] {
-        let matching = series.filter { parentID == nil || $0.parent_id == parentID }
-        guard let preferred = matching.first(where: { $0.id == preferredSeriesID }) else { return matching }
-        return [preferred] + matching.filter { $0.id != preferred.id }
-    }
-
     private var hasDetails: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -96,7 +85,7 @@ struct UserSeriesView: View {
 
     private var pageTitle: String {
         switch page {
-        case .series: return uploadEntry ? "上传壁纸" : "管理上传壁纸"
+        case .series: return "管理上传壁纸"
         case .create: return "新建系列"
         case .detail(let id): return series.first(where: { $0.id == id })?.title ?? "管理系列"
         case .edit: return "编辑系列"
@@ -161,10 +150,7 @@ struct UserSeriesView: View {
         case .create:
             metadataFields
             Section {
-                Button("创建系列") { Task { await create(andUpload: false) } }.disabled(!hasDetails)
-                if uploadEntry {
-                    Button("创建并添加壁纸") { Task { await create(andUpload: true) } }.disabled(!hasDetails)
-                }
+                Button("创建系列") { Task { await create() } }.disabled(!hasDetails)
             } footer: {
                 Text("新系列默认未上架。你可以稍后在「管理上传壁纸」添加照片并上架。")
             }
@@ -182,13 +168,12 @@ struct UserSeriesView: View {
 
     private var seriesList: some View {
         Section {
-            if visibleSeries.isEmpty {
+            if series.isEmpty {
                 Text("还没有创建系列").foregroundStyle(.secondary)
             }
-            ForEach(visibleSeries) { item in
+            ForEach(series) { item in
                 Button {
-                    if uploadEntry { beginUpload(item.id, back: .series) }
-                    else { showDetails(item.id) }
+                    showDetails(item.id)
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
@@ -210,7 +195,7 @@ struct UserSeriesView: View {
                 } label: { Label("新建系列", systemImage: "plus") }
             }
         } header: {
-            Text(uploadEntry ? "选择上传到哪个系列" : "我的系列")
+            Text("我的系列")
         } footer: {
             Text("已使用 \(series.count) / 3 个系列名额")
         }
@@ -258,7 +243,7 @@ struct UserSeriesView: View {
             }
         }
         Section {
-            Button { beginUpload(item.id, back: .detail(item.id)) } label: {
+            Button { beginUpload(item.id) } label: {
                 Label("添加壁纸", systemImage: "plus")
             }
             if !item.items.isEmpty {
@@ -339,17 +324,16 @@ struct UserSeriesView: View {
         show(.detail(id))
     }
 
-    private func beginUpload(_ id: String, back: Page) {
-        uploadBack = back
+    private func beginUpload(_ id: String) {
         photos = []
         show(.upload(id))
     }
 
     private func goBack() {
         switch page {
-        case .upload:
+        case .upload(let id):
             photos = []
-            show(uploadBack)
+            show(.detail(id))
         case .edit(let id): show(.detail(id))
         default: show(.series)
         }
@@ -374,13 +358,11 @@ struct UserSeriesView: View {
         catch { message = error.localizedDescription }
     }
 
-    private func create(andUpload: Bool) async {
+    private func create() async {
         await perform {
-            let id = try await ServiceClient.shared.createSeries(parentID: parentID, title: title, author: author, uploadKey: uploadKey)
+            let id = try await ServiceClient.shared.createSeries(parentID: creationParentID, title: title, author: author, uploadKey: uploadKey)
             try await refresh()
-            if andUpload { beginUpload(id, back: .series) }
-            else if uploadEntry { show(.series); message = "系列已创建，当前未上架。" }
-            else { showDetails(id) }
+            showDetails(id)
         }
     }
 
@@ -427,7 +409,7 @@ struct UserSeriesView: View {
             let succeeded = batch.count - failures.count
             if failures.isEmpty {
                 try await refresh()
-                show(uploadBack)
+                show(.detail(id))
                 message = series.first(where: { $0.id == id })?.isPublic == true
                     ? "已上传 \(succeeded) 张壁纸，现已公开。"
                     : "已上传 \(succeeded) 张壁纸。系列上架后会显示。"

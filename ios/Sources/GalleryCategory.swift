@@ -325,7 +325,7 @@ struct SeriesGalleryView: View {
             }
         }
         .sheet(isPresented: $showingUpload, onDismiss: { Task { await reload() } }) {
-            UserSeriesView(parentID: category.id, preferredSeriesID: selectedID)
+            UserSeriesView(creationParentID: category.id)
         }
         .task(id: category.id) { await reload() }
         .onCompatibleChange(of: focusGroupID) { _, _ in applyFocus() }
