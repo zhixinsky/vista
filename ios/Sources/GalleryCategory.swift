@@ -255,10 +255,11 @@ struct SeriesGroup: Decodable, Identifiable, Hashable {
     let title: String
     let hidden: Int
     let count: Int
+    let author: String?
     let previewURL: String
 
     enum CodingKeys: String, CodingKey {
-        case id, title, hidden, count
+        case id, title, hidden, count, author
         case previewURL = "preview_url"
     }
 
@@ -277,6 +278,7 @@ struct SeriesGalleryView: View {
     @State private var selected: SeriesGroup?
     @State private var loading = false
     @State private var problem: String?
+    @State private var showingUpload = false
 
     init(category: GalleryCategory, use: @escaping (GalleryPick) -> Void, focusGroupID: Binding<String?> = .constant(nil)) {
         self.category = category
@@ -311,10 +313,13 @@ struct SeriesGalleryView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        Button { showingUpload = true } label: {
+                            Label("上传壁纸", systemImage: "square.and.arrow.up")
+                        }.buttonStyle(.borderedProminent)
                         if let problem { Text(problem).font(.footnote).foregroundStyle(.secondary) }
                         if loading && groups.isEmpty { ProgressView("正在加载…") }
                         if !loading && visibleGroups.isEmpty && problem == nil {
-                            CompatibleEmptyState("还没有系列", systemImage: "rectangle.stack", description: Text("在后台上传文件夹后，每个子文件夹会显示在这里。"))
+                            CompatibleEmptyState("还没有系列", systemImage: "rectangle.stack", description: Text("上传壁纸后，通过审核的系列会显示在这里。"))
                         }
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 16) {
                             ForEach(visibleGroups) { group in
@@ -326,7 +331,8 @@ struct SeriesGalleryView: View {
                                             .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 16))
                                             .clipShape(RoundedRectangle(cornerRadius: 16))
                                         Text(group.title).font(.subheadline).lineLimit(1)
-                                        Text("\(group.count) 张").font(.caption).foregroundStyle(.secondary)
+                                        Text([group.author, "\(group.count) 张"].compactMap { $0 }.joined(separator: " · "))
+                                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 }
@@ -340,6 +346,9 @@ struct SeriesGalleryView: View {
                 }
                 .refreshable { await reload() }
             }
+        }
+        .sheet(isPresented: $showingUpload, onDismiss: { Task { await reload() } }) {
+            UserSeriesView(parentID: category.id)
         }
         .task(id: category.id) { await reload() }
         .onCompatibleChange(of: focusGroupID) { _, _ in applyFocus() }
@@ -355,7 +364,7 @@ struct SeriesGalleryView: View {
         }
         groups = items
         problem = nil
-        if let selected, !groups.contains(selected) { self.selected = nil }
+        if let selected, !groups.contains(where: { $0.id == selected.id }) { self.selected = nil }
         applyFocus()
     }
 

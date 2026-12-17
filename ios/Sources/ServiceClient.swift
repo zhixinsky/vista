@@ -183,6 +183,68 @@ actor ServiceClient {
         let expires_at: Double
         let entries: [Entry]
     }
+    func mySeries() async throws -> [UploadedSeries] {
+        struct Feed: Decodable { let items: [UploadedSeries] }
+        let data = try await seriesRequest("", method: "GET")
+        return try JSONDecoder().decode(Feed.self, from: data).items
+    }
+
+    func uploadSeriesPhoto(_ photo: Data, filename: String, seriesID: String?, parentID: String?,
+                           title: String, author: String, uploadKey: UUID) async throws -> String {
+        struct Result: Decodable { let id: String }
+        let boundary = "CarVista-\(UUID().uuidString)"
+        var body = Data()
+        let fields: [String: String]
+        if let seriesID {
+            fields = ["series_id": seriesID]
+        } else {
+            fields = ["parent_id": parentID ?? "", "title": title, "author": author,
+                      "upload_key": uploadKey.uuidString.lowercased()]
+        }
+        for (name, value) in fields {
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
+        }
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n\r\n".utf8))
+        body.append(photo)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        let data = try await seriesRequest("/upload", method: "POST", body: body,
+                                           contentType: "multipart/form-data; boundary=\(boundary)")
+        return try JSONDecoder().decode(Result.self, from: data).id
+    }
+
+    func renameSeries(_ id: String, title: String, author: String) async throws {
+        let body = try JSONEncoder().encode(["title": title, "author": author])
+        _ = try await seriesRequest("/\(id)", method: "PATCH", body: body, contentType: "application/json")
+    }
+
+    func deleteSeries(_ id: String, assetID: String? = nil) async throws {
+        let suffix = assetID.map { "/assets/\($0)" } ?? ""
+        _ = try await seriesRequest("/\(id)\(suffix)", method: "DELETE")
+    }
+
+    func seriesPreview(_ id: String, assetID: String) async throws -> Data {
+        try await seriesRequest("/\(id)/assets/\(assetID)/preview", method: "GET")
+    }
+
+    private func seriesRequest(_ suffix: String, method: String, body: Data? = nil, contentType: String? = nil) async throws -> Data {
+        struct Failure: Decodable { let message: String?; let detail: String? }
+        guard let token = await ensureToken() else { throw URLError(.userAuthenticationRequired) }
+        var request = URLRequest(url: Self.endpoint("v1/my-series" + suffix), timeoutInterval: 90)
+        request.httpMethod = method
+        request.httpBody = body
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard (200..<300).contains(http.statusCode) else {
+            let failure = try? JSONDecoder().decode(Failure.self, from: data)
+            throw NSError(domain: "CarVistaSeries", code: http.statusCode, userInfo: [
+                NSLocalizedDescriptionKey: failure?.message ?? failure?.detail ?? "操作失败（\(http.statusCode)），请重试。"
+            ])
+        }
+        return data
+    }
+
     struct WallpaperCodeCreated: Decodable { let code: String; let expires_at: Double }
 
     func createWallpaperCode(entries: [SavedWallpaper], title: String) async throws -> WallpaperCodeCreated {

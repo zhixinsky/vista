@@ -134,6 +134,7 @@ struct CanvasHistoryView: View {
             UserDefaults.standard.double(forKey: key + ".expiry") > Date().timeIntervalSince1970 * 1000
     }
     private var sharedIDs: Set<String> { Set(sharedHistory.split(separator: "|").map(String.init)) }
+    @State private var showingUploadedSeries = false
     private var visibleCollections: [WallpaperCollection] {
         model.collections.filter { collection in
             let shared = collection.entries.contains { sharedIDs.contains($0.id.uuidString) } || hasActiveCode(collection.id)
@@ -146,6 +147,9 @@ struct CanvasHistoryView: View {
     }
     var body: some View {
         List {
+            Button { showingUploadedSeries = true } label: {
+                Label("我上传的系列", systemImage: "rectangle.stack")
+            }
             if model.collections.isEmpty {
                 Section {
                     Button { importingBitmap = true } label: { Label("导入 CPBitmap 文件", systemImage: "square.and.arrow.down") }
@@ -222,6 +226,7 @@ struct CanvasHistoryView: View {
                 } label: { Label("壁纸工具", systemImage: "ellipsis.circle") }
                     .accessibilityIdentifier("history.tools")
             }
+            .sheet(isPresented: $showingUploadedSeries) { UserSeriesView() }
             .compatibleDestination(isPresented: $showCache) { CacheBrowserView() }
             .alert("输入分享码", isPresented: $enteringCode) {
                 TextField("粘贴分享码", text: $shareCodeInput).textInputAutocapitalization(.characters).autocorrectionDisabled()
