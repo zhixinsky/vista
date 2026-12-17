@@ -233,10 +233,23 @@ struct UserSeriesView: View {
     private func details(_ item: UploadedSeries) -> some View {
         Section {
             LabeledSeriesValue(label: "作者", value: item.author)
-            LabeledSeriesValue(label: "公开状态", value: item.status)
-            Button(item.ownerEnabled ? "下架系列" : "上架系列") {
-                Task { await changeVisibility(item) }
-            }.disabled(item.published == 0 && !item.ownerEnabled)
+            HStack {
+                Text("公开状态")
+                Spacer()
+                Picker("公开状态", selection: Binding(
+                    get: { item.published == 1 && item.ownerEnabled },
+                    set: { published in
+                        Task { await changeVisibility(item.id, published: published) }
+                    }
+                )) {
+                    Text("上架").tag(true)
+                    Text("下架").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 128)
+                .disabled(item.published == 0)
+            }
         } footer: {
             if item.published == 0 {
                 Text("管理员已下架此系列，重新公开需要管理员处理。")
@@ -379,9 +392,9 @@ struct UserSeriesView: View {
         }
     }
 
-    private func changeVisibility(_ item: UploadedSeries) async {
+    private func changeVisibility(_ id: String, published: Bool) async {
         await perform {
-            try await ServiceClient.shared.setSeriesVisibility(item.id, published: !item.ownerEnabled)
+            try await ServiceClient.shared.setSeriesVisibility(id, published: published)
             try await refresh()
         }
     }
