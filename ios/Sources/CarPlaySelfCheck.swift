@@ -147,7 +147,7 @@ struct CarPlaySelfCheckView: View {
         guard checked else { return "等待检索" }
         guard !model.root.isEmpty else { return "未定位容器，无法检索壁纸缓存" }
         if !readable {
-            if (mapped["statErrno"] as? NSNumber)?.intValue == ENOENT {
+            if let errnoValue = mapped["statErrno"] as? NSNumber, errnoValue.intValue == ENOENT {
                 return "尚未生成壁纸缓存，请到车机切换内置壁纸"
             }
             return "壁纸目录不可读，无法统计缓存颜色"
