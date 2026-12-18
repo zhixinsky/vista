@@ -212,6 +212,32 @@ actor ServiceClient {
                                     contentType: "multipart/form-data; boundary=\(boundary)")
     }
 
+    func sendCarWallpaper(code: String, images: [(String, Data)]) async throws {
+        guard code.range(of: "^[A-HJ-NP-Z2-9]{8}$", options: .regularExpression) != nil,
+              let token = await ensureToken() else { throw URLError(.userAuthenticationRequired) }
+        let boundary = "CarVista-\(UUID().uuidString)"
+        var body = Data()
+        for (mode, data) in images {
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(mode)\"; filename=\"photo\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8))
+            body.append(data)
+            body.append(Data("\r\n".utf8))
+        }
+        body.append(Data("--\(boundary)--\r\n".utf8))
+        var request = URLRequest(url: Self.endpoint("v1/car-wallpaper/\(code)/upload/ios"), timeoutInterval: 120)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await URLSession.shared.upload(for: request, from: body)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if !(200..<300).contains(http.statusCode) {
+            struct Failure: Decodable { let detail: String? }
+            let detail = (try? JSONDecoder().decode(Failure.self, from: data))?.detail
+            throw NSError(domain: "CarVistaCarWallpaper", code: http.statusCode, userInfo: [
+                NSLocalizedDescriptionKey: detail ?? "上传失败，请检查配对码或重试。"
+            ])
+        }
+    }
+
     func renameSeries(_ id: String, title: String, author: String) async throws {
         let body = try JSONEncoder().encode(["title": title, "author": author])
         _ = try await seriesRequest("/\(id)", method: "PATCH", body: body, contentType: "application/json")

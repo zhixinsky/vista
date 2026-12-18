@@ -1,0 +1,289 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+:root {
+  color-scheme: light;
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --ink: #20242d;
+  --muted: #727b8b;
+  --line: #e7eaf0;
+  --accent: #5264e8;
+  --accent-ink: #ffffff;
+  --danger: #c13d4c;
+  --danger-ink: #ffffff;
+  --ok: #16856a;
+  --sidebar: #fcfcfd;
+  --soft: #eef0ff;
+  --hover: #f2f4f8;
+  --shadow: 0 8px 30px rgb(26 36 60 / 10%);
+}
+.dark {
+  color-scheme: dark;
+  --bg: #111318;
+  --panel: #191c24;
+  --ink: #edf0f8;
+  --muted: #9ca5b8;
+  --line: #2c3240;
+  --accent: #96a1ff;
+  --accent-ink: #101635;
+  --danger: #e2727e;
+  --danger-ink: #230c10;
+  --ok: #6acdb0;
+  --sidebar: #151820;
+  --soft: #282e48;
+  --hover: #252a36;
+  --shadow: 0 8px 30px rgb(0 0 0 / 30%);
+}
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button,
+summary {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+button,
+a,
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+input[type="file"]::file-selector-button {
+  border: 0;
+  padding: 6px 10px;
+  margin-right: 12px;
+  background: var(--hover);
+  border-radius: 6px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.console-content {
+  width: 100%;
+  max-width: 1680px;
+  margin: 0 auto;
+  padding: 28px 32px 48px;
+}
+.console-content h1 {
+  font-size: 25px;
+  letter-spacing: -0.6px;
+  line-height: 1.4;
+  font-weight: 650;
+}
+.console-content h2 {
+  letter-spacing: -0.2px;
+}
+.console-content > div > p.text-sm {
+  margin-top: 6px;
+  margin-bottom: 22px;
+}
+.cv-panel {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+.cv-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    opacity 0.15s;
+}
+.cv-button svg {
+  width: 16px;
+  height: 16px;
+}
+.cv-button:not(:disabled):hover {
+  filter: brightness(0.97);
+}
+.cv-button:disabled {
+  opacity: 0.45;
+}
+.cv-button-default {
+  border-color: var(--line);
+  background: var(--panel);
+}
+.cv-button-default:hover,
+.cv-button-ghost:hover {
+  background: var(--hover);
+}
+.cv-button-primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.cv-button-danger {
+  color: var(--danger-ink);
+  background: var(--danger);
+}
+.cv-button-ghost {
+  background: transparent;
+  color: var(--muted);
+}
+.cv-control {
+  width: 100%;
+  min-height: 39px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 8px 11px;
+  font-size: 13px;
+  transition: border-color 0.15s;
+}
+.cv-control:focus {
+  outline: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+.cv-control::placeholder {
+  color: var(--muted);
+  opacity: 0.8;
+}
+.cv-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 12px;
+}
+.cv-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-size: 11px;
+  font-weight: 550;
+  background: var(--hover);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.cv-badge-ok {
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+  color: var(--ok);
+}
+.cv-badge-bad {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+.cv-badge-accent {
+  background: var(--soft);
+  color: var(--accent);
+}
+table thead {
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 12px;
+}
+table th {
+  font-weight: 550;
+  white-space: nowrap;
+}
+table tbody tr {
+  transition: background 0.15s;
+}
+table tbody tr:hover {
+  background: color-mix(in srgb, var(--hover) 65%, transparent);
+}
+table td {
+  vertical-align: middle;
+}
+table td a {
+  color: var(--accent);
+}
+.cv-stat-number {
+  font-size: 30px;
+  line-height: 1.2;
+  letter-spacing: -1px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.cv-chart {
+  min-width: 0;
+}
+.recharts-text {
+  fill: var(--muted);
+  font-size: 11px;
+}
+.cv-chart .recharts-tooltip-wrapper {
+  outline: none;
+}
+.cv-segment {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+}
+.cv-segment button {
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.cv-segment button[aria-pressed="true"] {
+  background: var(--panel);
+  color: var(--accent);
+  box-shadow: 0 1px 3px #0000000d;
+}
+@media (max-width: 767px) {
+  .console-content {
+    padding: 20px 16px 32px;
+  }
+  .console-content h1 {
+    font-size: 22px;
+  }
+  .cv-toolbar {
+    padding: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>扫描车机配对二维码，将选中的壁纸发送到车机。</string>
 	<key>CarVistaBackendAPIVersion</key>
 	<string>2</string>
 	<key>CarVistaUpdateBundleID</key>
