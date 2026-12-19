@@ -35,16 +35,5 @@ server/data/
 server/**/__pycache__/
 server/.pytest_cache/
 
-# TypeScript rewrite. The SQLite copy and uploads stay untracked.
-!server-v2/
-!server-v2/**
-server-v2/**/node_modules/
-server-v2/**/dist/
-server-v2/**/.next/
-server-v2/**/.env
-server-v2/.data/
-server-v2/**/*.tsbuildinfo
-
-# Local V2 validation output
-server-v2/.dev-logs/
-server-v2/.qa/
+# CarVista server source and deployment data stay local.
+/server-v2/
