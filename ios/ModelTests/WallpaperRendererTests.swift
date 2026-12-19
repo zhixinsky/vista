@@ -3,6 +3,30 @@ import UIKit
 @testable import CarVista
 
 final class WallpaperRendererTests: XCTestCase {
+    func testCarWallpaperPairKeepsRolesAndIndividualEdits() throws {
+        let group = UUID()
+        var light = MakerPhoto(id: UUID())
+        light.carGroup = group
+        light.carRole = .light
+        light.adjustment.pixelCrop = MakerPhoto.carCrop(CGSize(width: 1920, height: 1080))
+        var dark = MakerPhoto(id: UUID())
+        dark.carGroup = group
+        dark.carRole = .dark
+        dark.adjustment.pixelCrop = MakerPhoto.carCrop(CGSize(width: 6008, height: 934))
+        var color = WallpaperColorAdjustment()
+        color.brightness = -0.25
+        dark.adjustment.color = color
+
+        let unrelated = MakerPhoto(id: UUID())
+        let photos = try JSONDecoder().decode([MakerPhoto].self, from: JSONEncoder().encode([dark, unrelated, light]))
+        XCTAssertEqual(photos[0].carSyncPhotos(in: photos), [light, dark])
+        XCTAssertEqual(photos[2].carSyncPhotos(in: photos), [light, dark])
+        XCTAssertEqual(unrelated.carSyncPhotos(in: photos), [unrelated])
+        XCTAssertEqual(dark.carSyncPhotos(in: [dark, unrelated]), [dark])
+        XCTAssertEqual(light.adjustment.pixelCrop?.rect.size, CGSize(width: 1920, height: 298))
+        XCTAssertEqual(dark.adjustment.pixelCrop?.rect.size, MakerPhoto.carWallpaperSize)
+    }
+
     private func fixture() -> UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: 100, height: 200), format: WallpaperRenderer.format()).image { c in
             UIColor.red.setFill(); c.fill(CGRect(x: 0, y: 0, width: 100, height: 100))

@@ -14,6 +14,14 @@ import { ensureDefaultSeries } from "../common/series";
 export class ExtensionsService implements OnModuleInit {
   constructor(@Inject(PrismaService) private readonly db: PrismaService) {}
   async onModuleInit() {
+    await this.db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS v2_car_sync_cars (
+      id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, code TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL, owner TEXT
+    )`);
+    await this.db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS v2_car_sync_works (
+      car TEXT NOT NULL, id TEXT NOT NULL, images TEXT NOT NULL, first_image BLOB, dark_image BLOB,
+      created INTEGER NOT NULL, saved INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (car, id)
+    )`);
+    await this.db.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS v2_car_sync_pending ON v2_car_sync_works(car, saved, created)`);
     await this.db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS v2_user_series (
       category_id TEXT PRIMARY KEY REFERENCES gallery_categories(id) ON DELETE CASCADE,
       owner_id TEXT NOT NULL REFERENCES devices(id),
@@ -50,8 +58,16 @@ export class ExtensionsService implements OnModuleInit {
     )`);
     await this.db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS v2_car_wallpaper_pairs (
       code TEXT PRIMARY KEY, upload_hash TEXT NOT NULL, receive_hash TEXT NOT NULL,
-      owner TEXT REFERENCES devices(id), manifest TEXT, expires INTEGER NOT NULL
+      owner TEXT REFERENCES devices(id), manifest TEXT, expires INTEGER NOT NULL,
+      claim_hash TEXT, claim_source TEXT
     )`);
+    const pairColumns = await this.db.$queryRaw<Array<{ name: string }>>`PRAGMA table_info(v2_car_wallpaper_pairs)`;
+    if (!pairColumns.some(column => column.name === "claim_hash")) {
+      await this.db.$executeRaw`ALTER TABLE v2_car_wallpaper_pairs ADD COLUMN claim_hash TEXT`;
+    }
+    if (!pairColumns.some(column => column.name === "claim_source")) {
+      await this.db.$executeRaw`ALTER TABLE v2_car_wallpaper_pairs ADD COLUMN claim_source TEXT`;
+    }
     await this.db.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS v2_car_wallpaper_expiry ON v2_car_wallpaper_pairs(expires)`);
     await this.db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS v2_restore_config (id INTEGER PRIMARY KEY CHECK(id = 1), groups_json TEXT NOT NULL, updated_at TEXT NOT NULL)`);
     await this.db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS v2_share_pins (share_id TEXT PRIMARY KEY REFERENCES shares(id) ON DELETE CASCADE)`);

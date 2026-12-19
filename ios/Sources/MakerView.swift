@@ -4,6 +4,11 @@ import PhotosUI
 import Photos
 
 struct ComposeWallpaperView: View {
+    private struct CarApplication: Identifiable {
+        let id = UUID()
+        let photos: [MakerPhoto]
+    }
+
     @EnvironmentObject var model: WorkshopModel
     @Environment(\.scenePhase) private var scenePhase
     @Binding var galleryImport: GalleryImport?
@@ -23,6 +28,9 @@ struct ComposeWallpaperView: View {
     @AppStorage("CarVistaSharedHistory") private var sharedHistory = ""
     @State private var cropOrientation = CropOrientationSession()
     @State private var applying = false
+    @State private var carApplication: CarApplication?
+    @State private var lastCarApplication: CarApplication?
+    @State private var selectingDarkWallpaper = false
     @State private var sharedTop = Array(SharedWallpaper.saved.prefix(10))
     @State private var sharedNote = ""
     @State private var sharedBusy: String?
@@ -35,14 +43,20 @@ struct ComposeWallpaperView: View {
     @State private var problem: String?
     @State private var generated: [UUID: [SavedWallpaper]] = [:]
     @State private var preview: UIImage?
+    @State private var previewPhotoID: UUID?
     @State private var previewing = false
     @State private var initialized = false
     @State private var sourcePixels: CGSize?
+    @State private var sourcePixelsPhotoID: UUID?
     private var canLoadHome: Bool { isVisible && scenePhase == .active }
     private var photo: MakerPhoto? { photos.indices.contains(current) ? photos[current] : nil }
+    private var carPhotos: [MakerPhoto] {
+        photo?.carSyncPhotos(in: photos) ?? []
+    }
     private var outputSize: CGSize {
         if let crop = photo?.adjustment.pixelCrop { return crop.rect.size }
-        guard let sourcePixels, sourcePixels.width > 0, sourcePixels.height > 0 else { return .zero }
+        guard sourcePixelsPhotoID == photo?.id, let sourcePixels,
+              sourcePixels.width > 0, sourcePixels.height > 0 else { return .zero }
         let turns = (((photo?.adjustment.turns ?? 0) % 4) + 4) % 4
         return turns % 2 == 0 ? sourcePixels : CGSize(width: sourcePixels.height, height: sourcePixels.width)
     }
@@ -79,7 +93,7 @@ struct ComposeWallpaperView: View {
                     }
                 }
                 VStack(spacing: 14) {
-                    ZoomableWallpaperPreview(image: preview, resetID: photo?.id)
+                    ZoomableWallpaperPreview(image: previewPhotoID == photo?.id ? preview : nil, resetID: photo?.id)
                         .overlay {
                             if photos.isEmpty {
                                 Label("选择一张壁纸", systemImage: "photo.on.rectangle.angled")
@@ -101,9 +115,10 @@ struct ComposeWallpaperView: View {
                                     Button { current = index } label: {
                                         VStack(spacing: 4) {
                                             MakerThumbnail(url: item.url).frame(width: 72, height: 48).clipped().clipShape(RoundedRectangle(cornerRadius: 9))
-                                            Text("第 \(index + 1) 张").font(.caption2)
+                                            Text(item.carRole?.title ?? "第 \(index + 1) 张").font(.caption2)
                                         }.padding(5).background(current == index ? CanvasTheme.accent.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
                                     }.buttonStyle(.plain).disabled(locked)
+                                        .accessibilityAddTraits(current == index ? .isSelected : [])
                                 }
                             }
                         }
@@ -118,6 +133,10 @@ struct ComposeWallpaperView: View {
                     if let photo {
                         let shared = generated[photo.id]?.contains { sharedHistory.split(separator: "|").contains(Substring($0.id.uuidString)) } ?? false
                         VStack(spacing: 6) {
+                            if photo.carGroup != nil && carPhotos.count == 1 && photos.count < MakerDraft.maximumPhotos {
+                                Button("添加深色壁纸") { selectingDarkWallpaper = true }
+                                    .buttonStyle(.bordered).disabled(locked)
+                            }
                             HStack(spacing: 6) {
                                 CompatiblePhotoPicker(selection: $selection) {
                                     Text("更换壁纸").font(.system(size: 15, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity)
@@ -148,18 +167,35 @@ struct ComposeWallpaperView: View {
                                     .buttonStyle(.bordered).disabled(locked).accessibilityLabel("移除当前照片")
                                     .fixedSize(horizontal: true, vertical: false)
                             }
-                            Button { prepareCurrentWallpaper() } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "car.side.fill")
-                                    Text(model.supportsCarPlaySystem ? "应用到 CarPlay" : "生成并保存壁纸")
+                            HStack(spacing: 6) {
+                                Button { prepareCurrentWallpaper() } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "car.side.fill")
+                                        Text(model.supportsCarPlaySystem ? "应用到 CarPlay" : "生成并保存壁纸")
+                                            .lineLimit(1).minimumScaleFactor(0.7)
+                                    }
+                                    .font(.system(size: 15, weight: .medium))
+                                    .frame(maxWidth: .infinity, minHeight: 36)
+                                    .background(CanvasTheme.accent, in: Capsule())
+                                    .foregroundStyle(.white)
+                                    .opacity(locked ? 0.5 : 1)
+                                }.buttonStyle(.plain).disabled(locked || (!model.supportsCarPlaySystem && generated[photo.id] != nil))
+                                Button {
+                                    let selected = carPhotos
+                                    guard !selected.isEmpty else { return }
+                                    let application = lastCarApplication.flatMap { $0.photos == selected ? $0 : nil }
+                                        ?? CarApplication(photos: selected)
+                                    lastCarApplication = application
+                                    carApplication = application
+                                } label: {
+                                    Label("应用车机壁纸", systemImage: "car")
+                                        .font(.system(size: 15, weight: .medium))
                                         .lineLimit(1).minimumScaleFactor(0.7)
+                                        .frame(maxWidth: .infinity, minHeight: 36)
                                 }
-                                .font(.system(size: 15, weight: .medium))
-                                .frame(maxWidth: .infinity, minHeight: 36)
-                                .background(CanvasTheme.accent, in: Capsule())
-                                .foregroundStyle(.white)
-                                .opacity(locked ? 0.5 : 1)
-                            }.buttonStyle(.plain).disabled(locked || (!model.supportsCarPlaySystem && generated[photo.id] != nil))
+                                .buttonStyle(.bordered).disabled(locked)
+                                .accessibilityIdentifier("maker.applyCarWallpaper")
+                            }
                             if !model.supportsCarPlaySystem, generated[photo.id] != nil {
                                 Text("已保存到「我的壁纸」").font(.caption).foregroundStyle(.secondary)
                             }
@@ -308,7 +344,22 @@ struct ComposeWallpaperView: View {
                 }.modifier(CropLandscapeLayout(session: cropOrientation)) }
             }
             .sheet(isPresented: $applying) {
-                if let photo, let entries = generated[photo.id] { CompatibleNavigation { ApplyWallpaperView(entries: entries) } }
+                if let photo, let entries = generated[photo.id] {
+                    CompatibleNavigation { ApplyWallpaperView(entries: entries, sourcePhotoLabel: photo.carRole?.title) }
+                }
+            }
+            .sheet(item: $carApplication) { application in
+                CarWallpaperApplySheet(photos: application.photos, workID: application.id)
+            }
+            .sheet(isPresented: $selectingDarkWallpaper) {
+                CompatibleNavigation {
+                    ServerWallpaperGalleryView(category: .carWallpapers, seriesGrid: true) { pick in
+                        selectingDarkWallpaper = false
+                        Task { await addDarkWallpaper(pick) }
+                    }
+                    .navigationTitle("选择深色壁纸")
+                    .toolbar { Button("取消") { selectingDarkWallpaper = false } }
+                }
             }
             .sheet(item: $shareCollection) { collection in
                 ShareWallpaperForm(collection: collection)
@@ -348,6 +399,7 @@ struct ComposeWallpaperView: View {
     }
     private func importGallerySelection() async {
         guard let request = galleryImport else { return }
+        initialize()
         while locked {
             do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
         }
@@ -358,6 +410,10 @@ struct ComposeWallpaperView: View {
             if !Task.isCancelled, galleryImport?.id == request.id { galleryImport = nil }
         }
         do {
+            if let incoming = request.carPhotos {
+                try await importCarPhotos(incoming)
+                return
+            }
             var incoming = try await Task.detached { try MakerDraft.importPhoto(data: request.data) }.value
             incoming.sourceName = request.source == "buick" ? "别克大联屏" : request.source == "stock" ? "默认壁纸" : request.source == "share" ? "精选壁纸" : "在线图库"
             incoming.remoteSource = request.source
@@ -371,8 +427,63 @@ struct ComposeWallpaperView: View {
                 "source": request.source, "asset_id": request.assetID ?? ""
             ])
         } catch {
-            problem = "导入图库照片失败：\(error.localizedDescription)"
+            if !Task.isCancelled { problem = "导入图库照片失败：\(error.localizedDescription)" }
         }
+    }
+
+    private func importCarPhotos(_ picks: [GalleryPick]) async throws {
+        guard (1...2).contains(picks.count) else { return }
+        let group = UUID()
+        let imported = try await Task.detached(priority: .userInitiated) {
+            try MakerDraft.importCarPhotos(picks, group: group, roles: picks.count == 1 ? [.single] : [.light, .dark])
+        }.value
+        do {
+            try Task.checkCancellation()
+            let previous = photo
+            let removed = photos.filter { item in
+                if let group = previous?.carGroup { return item.carGroup == group }
+                return item.id == previous?.id
+            }
+            var updated = photos.filter { item in !removed.contains { $0.id == item.id } }
+            let index = photos.prefix(current).filter { item in !removed.contains { $0.id == item.id } }.count
+            updated.insert(contentsOf: imported, at: index)
+            guard updated.count <= MakerDraft.maximumPhotos else {
+                throw NSError(domain: "CarVistaMaker", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "壁纸页已满，请先移除一张草稿。"
+                ])
+            }
+            try MakerDraft.save(updated)
+            discardPhotos(except: updated)
+            photos = updated
+            current = index
+        } catch {
+            for item in imported { try? FileManager.default.removeItem(at: item.url) }
+            throw error
+        }
+    }
+
+    private func addDarkWallpaper(_ pick: GalleryPick) async {
+        guard !locked, let first = photo, let group = first.carGroup, carPhotos.count == 1 else { return }
+        loading = true
+        problem = nil
+        defer { loading = false }
+        do {
+            let newPhotos = try await Task.detached(priority: .userInitiated) {
+                try MakerDraft.importCarPhotos([pick], group: group, roles: [.dark])
+            }.value
+            guard let incoming = newPhotos.first else { return }
+            var updated = photos
+            updated[current].carRole = .light
+            updated[current].sourceName = MakerPhoto.CarRole.light.title
+            updated.insert(incoming, at: current + 1)
+            do { try MakerDraft.save(updated) }
+            catch {
+                try? FileManager.default.removeItem(at: incoming.url)
+                throw error
+            }
+            photos = updated
+            current += 1
+        } catch { problem = "导入深色壁纸失败：\(error.localizedDescription)" }
     }
     private func loadShared() async {
         guard ServiceGate.enabled else {
@@ -443,9 +554,16 @@ struct ComposeWallpaperView: View {
 
     private func replaceCurrent(with incoming: MakerPhoto) throws {
         var updated = photos
+        var incoming = incoming
         let old = photo
-        if old == nil { updated.append(incoming) } else { updated[current] = incoming }
         do {
+            if let old, let group = old.carGroup, let role = old.carRole {
+                incoming.carGroup = group
+                incoming.carRole = role
+                incoming.sourceName = role.title
+                incoming.adjustment.pixelCrop = MakerPhoto.carCrop(try WallpaperRenderer.pixelSize(incoming.url))
+            }
+            if old == nil { updated.append(incoming) } else { updated[current] = incoming }
             try MakerDraft.save(updated)
         } catch {
             try? FileManager.default.removeItem(at: incoming.url)
@@ -453,6 +571,13 @@ struct ComposeWallpaperView: View {
         }
         photos = updated
         if let old {
+            generated[old.id] = nil
+            try? FileManager.default.removeItem(at: old.url)
+        }
+    }
+
+    private func discardPhotos(except retained: [MakerPhoto]) {
+        for old in photos where !retained.contains(where: { $0.id == old.id }) {
             generated[old.id] = nil
             try? FileManager.default.removeItem(at: old.url)
         }
@@ -506,8 +631,18 @@ struct ComposeWallpaperView: View {
     }
     private func removeCurrent() {
         guard photos.indices.contains(current), !locked else { return }
-        let old = photos.remove(at: current); current = min(current, max(0, photos.count - 1))
-        generated = [:]; persist(); try? FileManager.default.removeItem(at: old.url)
+        var updated = photos
+        let old = updated.remove(at: current)
+        if let group = old.carGroup, let other = updated.firstIndex(where: { $0.carGroup == group }) {
+            updated[other].carRole = .single
+            updated[other].sourceName = MakerPhoto.CarRole.single.title
+        }
+        do {
+            try MakerDraft.save(updated)
+            discardPhotos(except: updated)
+            photos = updated
+            current = min(current, max(0, photos.count - 1))
+        } catch { problem = "无法移除照片：\(error.localizedDescription)" }
     }
     private func importSelection() async {
         guard let item = selection, !locked else { return }
@@ -530,10 +665,11 @@ struct ComposeWallpaperView: View {
         }
     }
     private func loadSourcePixels() async {
-        guard let url = photo?.url else { sourcePixels = nil; return }
+        guard let photo else { sourcePixels = nil; sourcePixelsPhotoID = nil; return }
+        let url = photo.url
         sourcePixels = nil
         let pixels = try? await Task.detached { try WallpaperRenderer.pixelSize(url) }.value
-        if !Task.isCancelled { sourcePixels = pixels }
+        if !Task.isCancelled { sourcePixels = pixels; sourcePixelsPhotoID = photo.id }
     }
     private func refreshPreview() async {
         guard let photo else { preview = nil; return }
@@ -544,7 +680,10 @@ struct ComposeWallpaperView: View {
             let result = try await Task.detached(priority: .userInitiated) {
                 try autoreleasepool { try WallpaperRenderer.render(url: photo.url, preset: .original, size: size, adjustment: photo.adjustment) }
             }.value
-            try Task.checkCancellation(); preview = result; previewing = false
+            try Task.checkCancellation()
+            preview = result
+            previewPhotoID = photo.id
+            previewing = false
         } catch { if !Task.isCancelled { preview = nil; previewing = false; problem = "预览失败：\(error.localizedDescription)" } }
     }
 }

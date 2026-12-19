@@ -22,6 +22,7 @@ struct CarWallpaperSendView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var code = ""
+    @State private var session = ""
     @State private var dual = false
     @State private var scanning = false
     @State private var picker: Slot?
@@ -29,43 +30,40 @@ struct CarWallpaperSendView: View {
     @State private var busy = false
     @State private var sent = false
     @State private var message: String?
-    private var normalized: String { code.uppercased().filter { !$0.isWhitespace && $0 != "-" } }
     private var slots: [Slot] { dual ? [.light, .dark] : [.single] }
-    private var valid: Bool {
-        normalized.range(of: "^[A-HJ-NP-Z2-9]{8}$", options: .regularExpression) != nil &&
-        slots.allSatisfy { selected[$0] != nil }
-    }
+    private var valid: Bool { !session.isEmpty && slots.allSatisfy { selected[$0] != nil } }
 
     var body: some View {
         NavigationView {
             Form {
                 Section {
                     Button { openScanner() } label: { Label("扫描车机二维码", systemImage: "qrcode.viewfinder") }
-                    TextField("手动输入 8 位车机配对码", text: $code)
-                        .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    if !session.isEmpty { Text("已连接车机 · \(code)") }
                 } footer: {
                     Text("在车机「制作壁纸 → 从手机接收」打开二维码。")
                 }
-                Picker("模式", selection: $dual) {
-                    Text("单图").tag(false)
-                    Text("浅色＋深色").tag(true)
-                }.pickerStyle(.segmented)
-                ForEach(slots) { slot in
-                    Button { picker = slot } label: {
-                        HStack {
-                            Label(slot.label, systemImage: "photo")
-                            Spacer()
-                            Text(selected[slot] == nil ? "选择" : "已选择 · 更换").foregroundStyle(.secondary)
+                if !session.isEmpty {
+                    Picker("模式", selection: $dual) {
+                        Text("单图").tag(false)
+                        Text("浅色＋深色").tag(true)
+                    }.pickerStyle(.segmented)
+                    ForEach(slots) { slot in
+                        Button { picker = slot } label: {
+                            HStack {
+                                Label(slot.label, systemImage: "photo")
+                                Spacer()
+                                Text(selected[slot] == nil ? "选择" : "已选择 · 更换").foregroundStyle(.secondary)
+                            }
                         }
+                    }
+                    if sent {
+                        Text("已发送。回到车机查看预览并制作壁纸。")
+                    } else {
+                        Button(busy ? "正在发送…" : "发送到车机") { Task { await send() } }
+                            .disabled(!valid || busy)
                     }
                 }
                 if let message { Text(message).font(.footnote) }
-                if sent {
-                    Text("已发送，请回到车机确认接收并裁剪。")
-                } else {
-                    Button(busy ? "正在发送…" : "发送到车机") { Task { await send() } }
-                        .disabled(!valid || busy)
-                }
             }
             .disabled(busy || sent)
             .navigationTitle("上传车机壁纸")
@@ -82,7 +80,7 @@ struct CarWallpaperSendView: View {
                     CarWallpaperScanner { result in
                         scanning = false
                         if let result { handleQR(result) }
-                        else { message = "相机暂不可用，请手动输入配对码。" }
+                        else { message = "相机暂不可用，或用手机相机打开上传网页。" }
                     }
                     .overlay(alignment: .topTrailing) {
                         Button("关闭") { scanning = false }
@@ -98,10 +96,10 @@ struct CarWallpaperSendView: View {
             AVCaptureDevice.requestAccess(for: .video) { granted in
                 DispatchQueue.main.async {
                     if granted && DataScannerViewController.isAvailable { scanning = true }
-                    else { message = "相机暂不可用，请手动输入配对码。" }
+                    else { message = "相机暂不可用，或用手机相机打开上传网页。" }
                 }
             }
-        } else { message = "此设备请使用手动配对码，或用相机扫二维码打开上传网页。" }
+        } else { message = "此设备请用手机相机扫二维码打开上传网页。" }
     }
 
     private func handleQR(_ value: String) {
@@ -111,12 +109,36 @@ struct CarWallpaperSendView: View {
               let fragment = url.fragment,
               let args = URLComponents(string: "?" + fragment),
               let match = args.queryItems?.first(where: { $0.name == "code" })?.value,
-              match.range(of: "^[A-HJ-NP-Z2-9]{8}$", options: .regularExpression) != nil else {
+              match.range(of: "^[A-HJ-NP-Z2-9]{8}$", options: .regularExpression) != nil,
+              let qr = args.queryItems?.first(where: { $0.name == "upload" })?.value,
+              qr.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
             message = "这不是 CarVista 的车机配对二维码。"
             return
         }
-        code = match
+        Task { await claim(code: match, qr: qr) }
+    }
+
+    @MainActor private func claim(code: String, qr: String) async {
+        guard !busy else { return }
+        busy = true
         message = nil
+        defer { busy = false }
+        let key = "car_wallpaper_session"
+        let prefix = code + ":"
+        let stored = KeychainStore.read(key) ?? ""
+        let candidate: String
+        if stored.hasPrefix(prefix) {
+            candidate = String(stored.dropFirst(prefix.count))
+        } else {
+            candidate = (0..<32).map { _ in String(format: "%02x", Int(UInt8.random(in: .min ... .max))) }.joined()
+            KeychainStore.write(key, prefix + candidate)
+        }
+        do {
+            try await ServiceClient.shared.claimCarWallpaper(code: code, qr: qr, session: candidate)
+            if self.code != code { selected = [:] }
+            self.code = code
+            session = candidate
+        } catch { message = error.localizedDescription }
     }
 
     @MainActor private func send() async {
@@ -130,7 +152,7 @@ struct CarWallpaperSendView: View {
                 guard let provider = selected[slot] else { throw CocoaError(.fileReadCorruptFile) }
                 images.append((slot.rawValue, try await imageData(provider)))
             }
-            try await ServiceClient.shared.sendCarWallpaper(code: normalized, images: images)
+            try await ServiceClient.shared.sendCarWallpaper(code: code, session: session, images: images)
             sent = true
         } catch { message = error.localizedDescription }
     }

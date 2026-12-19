@@ -102,20 +102,24 @@ private struct GalleryNavigationBarLineHider: UIViewControllerRepresentable {
 struct WallpaperGalleryView: View {
     typealias Source = GalleryCategory
     let use: (GalleryPick) -> Void
+    let useCarPhotos: ([GalleryPick]) -> Void
     @Binding var source: Source
     @Binding var focusSeriesGroupID: String?
     @Environment(\.scenePhase) private var scenePhase
     @State private var categories = GalleryCategory.cached
     @State private var galleryVisible = false
     @EnvironmentObject private var model: WorkshopModel
-    init(use: @escaping (GalleryPick) -> Void, source: Binding<Source>, focusSeriesGroupID: Binding<String?> = .constant(nil)) {
+    init(use: @escaping (GalleryPick) -> Void, useCarPhotos: @escaping ([GalleryPick]) -> Void,
+         source: Binding<Source>, focusSeriesGroupID: Binding<String?> = .constant(nil)) {
         self.use = use
+        self.useCarPhotos = useCarPhotos
         _source = source
         _focusSeriesGroupID = focusSeriesGroupID
     }
 
     private var visibleSources: [Source] {
-        categories.filter { $0.published != 0 && ($0.hidden == 0 || model.photoDownloadUnlocked) }
+        let visible = categories.filter { $0.published != 0 && ($0.hidden == 0 || model.photoDownloadUnlocked) }
+        return visible.contains(.carWallpapers) ? visible : visible + [.carWallpapers]
     }
 
     var body: some View {
@@ -190,6 +194,7 @@ struct WallpaperGalleryView: View {
     @ViewBuilder
     private func categoryPage(_ category: Source) -> some View {
         switch category.kind {
+        case "car_wallpapers": CarWallpaperGalleryPicker(category: category, use: useCarPhotos)
         case "stock": ServerWallpaperGalleryView(category: category, use: use)
         case "share": SharedWallpaperGalleryView(use: use)
         case "bing": BingWallpaperGalleryView(use: use)

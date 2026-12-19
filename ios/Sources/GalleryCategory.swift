@@ -17,6 +17,7 @@ struct GalleryCategory: Codable, Identifiable, Hashable {
     static let bing = Self(id: "bing", title: "必应壁纸", kind: "bing", hidden: 0)
     static let commons = Self(id: "commons", title: "主题搜图", kind: "commons", hidden: 0)
     static let buick = Self(id: "buick_gallery", title: "别克车机壁纸", kind: "buick", hidden: 0)
+    static let carWallpapers = Self(id: "car_wallpapers", title: "车机壁纸", kind: "car_wallpapers", hidden: 0)
     static let test = Self(id: "test", title: "测试", kind: "test", hidden: 1, published: 1)
     static let allCases: [Self] = [.stock, .share, .bing, .commons, .buick, .test]
 
@@ -51,7 +52,8 @@ struct GalleryCategory: Codable, Identifiable, Hashable {
     private struct Feed: Decodable { let items: [GalleryCategory] }
     private struct AssetFeed: Decodable { let items: [RemoteAsset] }
     static func assets(_ id: String) async throws -> [CatalogItem] {
-        var request = URLRequest(url: ServiceGate.join("v1/catalog/\(id)"), timeoutInterval: 12)
+        let endpoint = id == carWallpapers.id ? "v1/car-wallpaper/gallery" : "v1/catalog/\(id)"
+        var request = URLRequest(url: ServiceGate.join(endpoint), timeoutInterval: 12)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }

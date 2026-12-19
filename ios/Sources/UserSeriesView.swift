@@ -46,7 +46,6 @@ struct UserSeriesView: View {
     @State private var message: String?
     @State private var deletion: Deletion?
     @State private var preview: Preview?
-    @State private var sendingCarWallpaper = false
     @State private var filter = AssetFilter.all
 
     init(creationParentID: String? = nil) {
@@ -143,7 +142,6 @@ struct UserSeriesView: View {
             .sheet(item: $preview) { item in
                 SeriesAssetPreview(seriesID: item.seriesID, asset: item.asset)
             }
-            .sheet(isPresented: $sendingCarWallpaper) { CarWallpaperSendView() }
             .alert("删除内容", isPresented: Binding(
                 get: { deletion != nil },
                 set: { if !$0 { deletion = nil } }
@@ -162,9 +160,6 @@ struct UserSeriesView: View {
     private var content: some View {
         switch page {
         case .series:
-            Section { Button { sendingCarWallpaper = true } label: {
-                Label("上传车机壁纸", systemImage: "car")
-            } }
             if loaded { seriesList }
             else if busy { ProgressView("正在加载系列…") }
             else { Button("重新加载") { Task { await load() } } }

@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import SwiftUI
+
+struct CarWallpaperGalleryPicker: View {
+    let category: GalleryCategory
+    let use: ([GalleryPick]) -> Void
+    @State private var dual = false
+    @State private var picks: [Int: GalleryPick] = [:]
+    @State private var slot = 0
+
+    var body: some View {
+        let activeSlot = slot
+        let dualMode = dual
+        VStack(spacing: 8) {
+            Picker("壁纸模式", selection: $dual) {
+                Text("单图").tag(false)
+                Text("浅色＋深色").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .onCompatibleChange(of: dual) { _, _ in picks = [:]; slot = 0 }
+
+            if dual {
+                HStack {
+                    ForEach(0..<2) { index in
+                        let title = index == 0 ? "浅色" : "深色"
+                        Button(picks[index] == nil ? "选择\(title)" : "已选\(title)") { slot = index }
+                            .buttonStyle(.bordered)
+                            .tint(slot == index ? CanvasTheme.accent : .secondary)
+                            .accessibilityAddTraits(slot == index ? .isSelected : [])
+                    }
+                    if let light = picks[0], let dark = picks[1] {
+                        Spacer()
+                        Button("前往壁纸页") { finish([light, dark]) }.buttonStyle(.borderedProminent)
+                    }
+                }.padding(.horizontal)
+            }
+
+            ServerWallpaperGalleryView(category: category, seriesGrid: true) { pick in
+                guard dualMode == dual else { return }
+                if dualMode {
+                    picks[activeSlot] = pick
+                    if slot == activeSlot && picks[1 - activeSlot] == nil { slot = 1 - activeSlot }
+                } else {
+                    finish([pick])
+                }
+            }
+        }
+    }
+
+    private func finish(_ images: [GalleryPick]) {
+        picks = [:]
+        slot = 0
+        use(images)
+    }
+}
+
+struct CarWallpaperApplySheet: View {
+    let photos: [MakerPhoto]
+    let workID: UUID
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("CarWallpaperBoundCar") private var carID = ""
+    @State private var code = ""
+    @State private var rebinding = false
+    @State private var busy = false
+    @State private var state: String?
+    @State private var problem: String?
+
+    var body: some View {
+        CompatibleNavigation {
+            Form {
+                if UUID(uuidString: carID) == nil || rebinding {
+                    Section {
+                        Text("在车机 CarVista 的「我的壁纸」打开「绑定手机」，输入显示的绑定码。")
+                        TextField("8 位绑定码", text: $code)
+                            .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                        Button("绑定并同步") {
+                            run {
+                                let id = try await ServiceClient.shared.bindWallpaperCar(
+                                    code: code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased())
+                                carID = id
+                                rebinding = false
+                                try await publish()
+                            }
+                        }
+                    }
+                } else if let state {
+                    Section {
+                        Text(state == "saved" ? "已同步到车机「我的壁纸」。请在车机 CarVista 中打开并确认替换。"
+                             : "成品已提交。请打开车机 CarVista 的「我的壁纸」同步，然后在车机确认替换。")
+                        if state != "saved" {
+                            Button("查看同步状态") {
+                                run {
+                                    guard let car = UUID(uuidString: carID) else { return }
+                                    self.state = try await ServiceClient.shared.carWallpaperStatus(car: car, work: workID)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Section {
+                        Text(photos.count == 2 ? "同步浅色与深色两张成品。" : "同步当前壁纸成品。")
+                        Button("制作并同步") { run { try await publish() } }
+                        Button("重新绑定车机") { rebinding = true }
+                    }
+                }
+                if busy { ProgressView("正在处理…") }
+                if let problem { Text(problem).foregroundStyle(.secondary) }
+            }
+            .disabled(busy)
+            .navigationTitle("应用车机壁纸").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { dismiss() }.disabled(busy) }
+            .interactiveDismissDisabled(busy)
+            .task {
+                guard UUID(uuidString: carID) != nil, state == nil else { return }
+                run { try await publish() }
+            }
+        }
+    }
+
+    private func publish() async throws {
+        guard let car = UUID(uuidString: carID) else { throw URLError(.userAuthenticationRequired) }
+        let selected = photos
+        let images = try await Task.detached(priority: .userInitiated) {
+            try selected.enumerated().map { index, photo in
+                try autoreleasepool {
+                    let image = try WallpaperRenderer.render(url: photo.url, preset: .original, size: .zero, adjustment: photo.adjustment)
+                    let output = try WallpaperRenderer.render(image: image, preset: .custom, size: MakerPhoto.carWallpaperSize)
+                    guard let data = output.jpegData(compressionQuality: 0.94) else { throw CocoaError(.fileWriteUnknown) }
+                    let mode = selected.count == 1 ? "single" : index == 0 ? "light" : "dark"
+                    return (mode, data)
+                }
+            }
+        }.value
+        state = try await ServiceClient.shared.publishCarWallpaper(car: car, work: workID, images: images)
+    }
+
+    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        problem = nil
+        Task { @MainActor in
+            defer { busy = false }
+            do { try await action() }
+            catch { problem = error.localizedDescription }
+        }
+    }
+}

@@ -11,9 +11,13 @@ import { TelemetryService } from "./telemetry.service";
 import { V1Controller } from "./v1.controller";
 import { CarWallpaperController } from "./car-wallpaper.controller";
 
+import { CarWallpaperSyncController } from "./car-wallpaper-sync.controller";
+
+import { CarWallpaperGalleryController } from "./car-wallpaper-gallery.controller";
+
 @Module({
   imports: [GalleryAdminModule],
-  controllers: [V1Controller, UserSeriesController, CarWallpaperController],
+  controllers: [V1Controller, UserSeriesController, CarWallpaperController, CarWallpaperSyncController, CarWallpaperGalleryController],
   providers: [WallpaperCodeService, CompatibilityService, RateLimiter, DeviceService, GalleryService, TelemetryService, ShareService],
 })
 export class V1Module {}

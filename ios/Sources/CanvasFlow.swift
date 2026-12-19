@@ -44,6 +44,7 @@ struct GalleryImport: Identifiable {
     let data: Data
     var source: String = "gallery"
     var assetID: String? = nil
+    var carPhotos: [GalleryPick]? = nil
 }
 
 struct CanvasHomeView: View {
@@ -84,6 +85,10 @@ struct CanvasHomeView: View {
             CompatibleNavigation {
                 WallpaperGalleryView(use: { pick in
                     galleryImport = GalleryImport(data: pick.data, source: pick.source, assetID: pick.assetID)
+                    tab = .wallpaper
+                }, useCarPhotos: { photos in
+                    guard let first = photos.first else { return }
+                    galleryImport = GalleryImport(data: first.data, source: "car_wallpapers", carPhotos: photos)
                     tab = .wallpaper
                 }, source: $gallerySource, focusSeriesGroupID: $gallerySeriesGroupID)
             }
@@ -655,6 +660,7 @@ struct ApplyWallpaperView: View {
     @EnvironmentObject var model: WorkshopModel
     @Environment(\.dismiss) private var dismiss
     let entries: [SavedWallpaper]
+    var sourcePhotoLabel: String? = nil
     @State private var repairTargets: [WallpaperTarget] = []
     @State private var confirmRepair = false
     @State private var confirmation: Replacement?
@@ -668,6 +674,7 @@ struct ApplyWallpaperView: View {
         List {
             Section {
                 Text("选择要替换的车机壁纸。原壁纸会自动备份。")
+                if let sourcePhotoLabel { Text("当前图片：\(sourcePhotoLabel)") }
                 if let failureMessage {
                     Label(failureMessage, systemImage: "exclamationmark.triangle")
                         .font(.subheadline)

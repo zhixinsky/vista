@@ -212,9 +212,73 @@ actor ServiceClient {
                                     contentType: "multipart/form-data; boundary=\(boundary)")
     }
 
-    func sendCarWallpaper(code: String, images: [(String, Data)]) async throws {
+    func claimCarWallpaper(code: String, qr: String, session: String) async throws {
+        guard let token = await ensureToken() else { throw URLError(.userAuthenticationRequired) }
+        var request = URLRequest(url: Self.endpoint("v1/car-wallpaper/\(code)/claim/ios"), timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(qr, forHTTPHeaderField: "X-Wallpaper-QR")
+        request.setValue(session, forHTTPHeaderField: "X-Wallpaper-Session")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try checkCarWallpaper(data, response, fallback: "配对失败，请重新扫描车机二维码。")
+    }
+
+    func sendCarWallpaper(code: String, session: String, images: [(String, Data)]) async throws {
         guard code.range(of: "^[A-HJ-NP-Z2-9]{8}$", options: .regularExpression) != nil,
               let token = await ensureToken() else { throw URLError(.userAuthenticationRequired) }
+        let (boundary, body) = carWallpaperMultipart(images)
+        var request = URLRequest(url: Self.endpoint("v1/car-wallpaper/\(code)/upload/ios"), timeoutInterval: 120)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(session, forHTTPHeaderField: "X-Wallpaper-Session")
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await URLSession.shared.upload(for: request, from: body)
+        try checkCarWallpaper(data, response, fallback: "上传失败，请重试。")
+    }
+
+    func bindWallpaperCar(code: String) async throws -> String {
+        guard code.range(of: "^[A-HJ-NP-Z2-9]{8}$", options: .regularExpression) != nil else {
+            throw NSError(domain: "CarVistaCarWallpaper", code: 400,
+                          userInfo: [NSLocalizedDescriptionKey: "请输入车机显示的 8 位绑定码。"])
+        }
+        struct Car: Decodable { let id: String }
+        let data = try await wallpaperSyncRequest("bind/\(code)", method: "POST")
+        return try JSONDecoder().decode(Car.self, from: data).id
+    }
+
+    func publishCarWallpaper(car: UUID, work: UUID, images: [(String, Data)]) async throws -> String {
+        let (boundary, body) = carWallpaperMultipart(images)
+        let data = try await wallpaperSyncRequest(
+            "cars/\(car.uuidString.lowercased())/works/\(work.uuidString.lowercased())", method: "POST",
+            body: body, contentType: "multipart/form-data; boundary=\(boundary)"
+        )
+        return try JSONDecoder().decode(CarWallpaperSyncStatus.self, from: data).state
+    }
+
+    func carWallpaperStatus(car: UUID, work: UUID) async throws -> String {
+        let data = try await wallpaperSyncRequest(
+            "cars/\(car.uuidString.lowercased())/works/\(work.uuidString.lowercased())/status", method: "GET"
+        )
+        return try JSONDecoder().decode(CarWallpaperSyncStatus.self, from: data).state
+    }
+
+    private struct CarWallpaperSyncStatus: Decodable { let state: String }
+
+    private func wallpaperSyncRequest(_ path: String, method: String, body: Data? = nil,
+                                      contentType: String? = nil) async throws -> Data {
+        guard let token = await ensureToken() else { throw URLError(.userAuthenticationRequired) }
+        var request = URLRequest(url: Self.endpoint("v1/car-wallpaper/sync/\(path)"), timeoutInterval: 120)
+        request.httpMethod = method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        let result: (Data, URLResponse)
+        if let body { result = try await URLSession.shared.upload(for: request, from: body) }
+        else { result = try await URLSession.shared.data(for: request) }
+        try checkCarWallpaper(result.0, result.1, fallback: "无法连接车机壁纸服务，请重试。")
+        return result.0
+    }
+
+    private func carWallpaperMultipart(_ images: [(String, Data)]) -> (String, Data) {
         let boundary = "CarVista-\(UUID().uuidString)"
         var body = Data()
         for (mode, data) in images {
@@ -223,17 +287,16 @@ actor ServiceClient {
             body.append(Data("\r\n".utf8))
         }
         body.append(Data("--\(boundary)--\r\n".utf8))
-        var request = URLRequest(url: Self.endpoint("v1/car-wallpaper/\(code)/upload/ios"), timeoutInterval: 120)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        let (data, response) = try await URLSession.shared.upload(for: request, from: body)
+        return (boundary, body)
+    }
+
+    private func checkCarWallpaper(_ data: Data, _ response: URLResponse, fallback: String) throws {
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if !(200..<300).contains(http.statusCode) {
-            struct Failure: Decodable { let detail: String? }
-            let detail = (try? JSONDecoder().decode(Failure.self, from: data))?.detail
+            struct Failure: Decodable { let detail: String?; let message: String? }
+            let failure = try? JSONDecoder().decode(Failure.self, from: data)
             throw NSError(domain: "CarVistaCarWallpaper", code: http.statusCode, userInfo: [
-                NSLocalizedDescriptionKey: detail ?? "上传失败，请检查配对码或重试。"
+                NSLocalizedDescriptionKey: failure?.detail ?? failure?.message ?? fallback
             ])
         }
     }

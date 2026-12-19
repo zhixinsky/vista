@@ -1,0 +1,17 @@
+# Add with: docker compose -f docker-compose.yml -f docker-compose.synology.yml up -d --build
+services:
+  api:
+    environment:
+      CARVISTA_CAR_WALLPAPER_DIR: /car-wallpapers
+    volumes:
+      - ${SYN_UPLOADS_DIR:-/volume1/docker/buick/uploads}/wallpapers:/car-wallpapers:ro
+  upload:
+    build:
+      context: ${SYN_UPLOAD_SOURCE:-/volume1/docker/buick}
+    env_file:
+      - ${SYN_UPLOAD_ENV:-/volume1/docker/buick/.env}
+    ports:
+      - "${UPLOAD_BIND_IP:-127.0.0.1}:${UPLOAD_PORT:-6055}:8080"
+    volumes:
+      - ${SYN_UPLOADS_DIR:-/volume1/docker/buick/uploads}:/data/uploads
+    restart: unless-stopped
