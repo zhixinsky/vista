@@ -183,7 +183,7 @@ struct ComposeWallpaperView: View {
                                         Image(systemName: "plus")
                                             .font(.system(size: 20, weight: .medium))
                                             .foregroundStyle(CanvasTheme.accent)
-                                            .frame(width: 72, height: 48)
+                                            .frame(width: 48, height: 48)
                                             .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9))
                                             .contentShape(Rectangle())
                                     }
@@ -196,7 +196,7 @@ struct ComposeWallpaperView: View {
                         }
                     }
                     if photo != nil {
-                        Text("车机壁纸支持单图或浅深双图，CarPlay 使用当前选中的一张。")
+                        Text("CarPlay 使用当前选中的单图替换，车机壁纸可用单图或双图制作。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)

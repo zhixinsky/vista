@@ -42,6 +42,7 @@ struct UserSeriesView: View {
     @State private var busy = false
     @State private var title = ""
     @State private var author = ""
+    @State private var destination: PublicationDestination
     @State private var uploadKey = UUID()
     @State private var photos: [SelectedSeriesPhoto] = []
     @State private var message: String?
@@ -51,6 +52,16 @@ struct UserSeriesView: View {
 
     init(creationParentID: String? = nil) {
         self.creationParentID = creationParentID
+        _destination = State(initialValue: creationParentID == GalleryCategory.carWallpapers.id ? .car : .series)
+    }
+
+    private enum PublicationDestination: String, CaseIterable, Hashable {
+        case series = "系列壁纸"
+        case car = "车机壁纸"
+
+        init(parentID: String?) {
+            self = parentID == GalleryCategory.carWallpapers.id ? .car : .series
+        }
     }
 
     private enum Page: Equatable {
@@ -167,6 +178,14 @@ struct UserSeriesView: View {
         case .create:
             metadataFields
             Section {
+                Picker("发布到", selection: $destination) {
+                    ForEach(PublicationDestination.allCases, id: \.self) { location in
+                        Text(location.rawValue).tag(location)
+                    }
+                }
+                .onCompatibleChange(of: destination) { _, _ in uploadKey = UUID() }
+            }
+            Section {
                 Button("创建系列") { Task { await create() } }.disabled(!hasDetails)
             } footer: {
                 Text("新系列默认未上架。你可以稍后在「管理上传壁纸」添加照片并上架。")
@@ -184,20 +203,18 @@ struct UserSeriesView: View {
     }
 
     private var seriesList: some View {
-        let visible = creationParentID == GalleryCategory.carWallpapers.id
-            ? series.filter { $0.parent_id == creationParentID } : series
-        return Section {
-            if visible.isEmpty {
+        Section {
+            if series.isEmpty {
                 Text("还没有创建系列").foregroundStyle(.secondary)
             }
-            ForEach(visible) { item in
+            ForEach(series) { item in
                 Button {
                     showDetails(item.id)
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(item.title).foregroundStyle(.primary)
-                            Text("\(item.items.count) 张 · \(item.status)")
+                            Text("\(PublicationDestination(parentID: item.parent_id).rawValue) · \(item.items.count) 张 · \(item.status)")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -209,6 +226,7 @@ struct UserSeriesView: View {
                 Button {
                     title = ""
                     author = ""
+                    destination = PublicationDestination(parentID: creationParentID)
                     uploadKey = UUID()
                     show(.create)
                 } label: { Label("新建系列", systemImage: "plus") }
@@ -241,6 +259,7 @@ struct UserSeriesView: View {
     private func details(_ item: UploadedSeries) -> some View {
         Section {
             LabeledSeriesValue(label: "作者", value: item.author)
+            LabeledSeriesValue(label: "发布到", value: PublicationDestination(parentID: item.parent_id).rawValue)
             HStack {
                 Text("公开状态")
                 Spacer()
@@ -383,7 +402,23 @@ struct UserSeriesView: View {
 
     private func create() async {
         await perform {
-            let id = try await ServiceClient.shared.createSeries(parentID: creationParentID, title: title, author: author, uploadKey: uploadKey)
+            let parentID: String
+            if destination == .car {
+                parentID = GalleryCategory.carWallpapers.id
+            } else if let creationParentID, creationParentID != GalleryCategory.carWallpapers.id {
+                parentID = creationParentID
+            } else {
+                var parents = GalleryCategory.seriesParents(in: GalleryCategory.cached, includeHidden: false)
+                if parents.isEmpty, let categories = await GalleryCategory.fetch() {
+                    parents = GalleryCategory.seriesParents(in: categories, includeHidden: false)
+                }
+                guard let parent = parents.first else {
+                    message = "系列壁纸分类暂不可用，请稍后重试。"
+                    return
+                }
+                parentID = parent.id
+            }
+            let id = try await ServiceClient.shared.createSeries(parentID: parentID, title: title, author: author, uploadKey: uploadKey)
             try await refresh()
             showDetails(id)
         }
