@@ -16,6 +16,7 @@ struct MakerPhoto: Identifiable, Codable, Equatable {
     }
 
     static let carWallpaperSize = CGSize(width: 6008, height: 934)
+    static let cadillacWallpaperSize = CGSize(width: 8960, height: 1320)
     let id: UUID
     var adjustment = WallpaperAdjustment()
     var sourceName: String?
@@ -23,11 +24,13 @@ struct MakerPhoto: Identifiable, Codable, Equatable {
     var remoteAssetID: String?
     var carGroup: UUID?
     var carRole: CarRole?
+    var cadillacCrop: Bool?
     var prefersCarCrop: Bool { remoteSource == "car_wallpapers" }
     var url: URL { MakerDraft.directory.appendingPathComponent("\(id).source") }
 
-    static func carCrop(_ size: CGSize) -> WallpaperPixelCrop {
-        let ratio = carWallpaperSize.width / carWallpaperSize.height
+    static func carCrop(_ size: CGSize, cadillac: Bool = false) -> WallpaperPixelCrop {
+        let target = cadillac ? cadillacWallpaperSize : carWallpaperSize
+        let ratio = target.width / target.height
         let width = max(1, min(Int(size.width), Int((size.height * ratio).rounded())))
         let height = max(1, min(Int(size.height), Int((size.width / ratio).rounded())))
         let left = (Int(size.width) - width) / 2
@@ -76,7 +79,12 @@ enum MakerDraft {
         default: photo.sourceName = "在线图库"
         }
         if photo.prefersCarCrop {
-            do { photo.adjustment.pixelCrop = MakerPhoto.carCrop(try WallpaperRenderer.pixelSize(photo.url)) }
+            do {
+                let size = try WallpaperRenderer.pixelSize(photo.url)
+                let cadillac = size == MakerPhoto.cadillacWallpaperSize
+                photo.cadillacCrop = cadillac
+                photo.adjustment.pixelCrop = MakerPhoto.carCrop(size, cadillac: cadillac)
+            }
             catch {
                 try? FileManager.default.removeItem(at: photo.url)
                 throw error

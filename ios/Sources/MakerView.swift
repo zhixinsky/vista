@@ -405,9 +405,10 @@ struct ComposeWallpaperView: View {
             .task(id: photo?.id) { await loadSourcePixels() }
             .task(id: renderKey) { await refreshPreview() }
             .fullScreenCover(isPresented: $adjusting, onDismiss: { cropOrientation.restore() }) {
-                if let photo { WallpaperAdjustmentView(photo: photo) { crop, color in
+                if let photo { WallpaperAdjustmentView(photo: photo) { crop, color, cadillac in
                     guard let index = photos.firstIndex(where: { $0.id == photo.id }) else { return }
                     photos[index].adjustment = WallpaperAdjustment(pixelCrop: crop, color: color == .init() ? nil : color)
+                    photos[index].cadillacCrop = cadillac
                     generated[photo.id] = nil
                     persist()
                 }.modifier(CropLandscapeLayout(session: cropOrientation)) }

@@ -266,10 +266,17 @@ struct CarWallpaperApplySheet: View {
         guard let car = UUID(uuidString: carID) else { throw URLError(.userAuthenticationRequired) }
         let selected = photos
         let images = try await Task.detached(priority: .userInitiated) {
-            try selected.enumerated().map { index, photo in
+            let cadillac = try selected.contains { photo in
+                if let selectedPreset = photo.cadillacCrop { return selectedPreset }
+                let pixels = try photo.adjustment.pixelCrop?.rect.size ?? WallpaperRenderer.pixelSize(photo.url)
+                return pixels == MakerPhoto.cadillacWallpaperSize
+            }
+            let targetSize = cadillac ? MakerPhoto.cadillacWallpaperSize : MakerPhoto.carWallpaperSize
+            return try selected.enumerated().map { index, photo in
                 try autoreleasepool {
                     let image = try WallpaperRenderer.render(url: photo.url, preset: .original, size: .zero, adjustment: photo.adjustment)
-                    let output = try WallpaperRenderer.render(image: image, preset: .custom, size: MakerPhoto.carWallpaperSize)
+                    let output = image.size == targetSize ? image
+                        : try WallpaperRenderer.render(image: image, preset: .custom, size: targetSize)
                     guard let data = output.jpegData(compressionQuality: 0.94) else { throw CocoaError(.fileWriteUnknown) }
                     let mode = selected.count == 1 ? "single" : index == 0 ? "light" : "dark"
                     return (mode, data)

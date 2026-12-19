@@ -6,6 +6,7 @@ struct WallpaperAdjustmentView: View {
 
     private enum Ratio: String, CaseIterable {
         case free = "自由裁剪", custom = "自定义尺寸", standard = "标准 4:3", wide = "宽屏 16:9", ultrawide = "别克大联屏", buick = "别克 CarPlay 尺寸", carWallpaper = "别克车机全尺寸"
+        case cadillac = "凯迪拉克车机全尺寸"
 
         var allowsCornerResize: Bool { self != .free && self != .buick && self != .custom }
 
@@ -17,6 +18,7 @@ struct WallpaperAdjustmentView: View {
             case .standard: return (4, 3)
             case .buick: return (3083, 815)
             case .carWallpaper: return (45, 7)
+            case .cadillac: return (224, 33)
             }
         }
     }
@@ -42,7 +44,7 @@ struct WallpaperAdjustmentView: View {
 
     @Environment(\.dismiss) private var dismiss
     let photo: MakerPhoto
-    let save: (WallpaperPixelCrop, WallpaperColorAdjustment) -> Void
+    let save: (WallpaperPixelCrop, WallpaperColorAdjustment, Bool?) -> Void
     @State private var colorEditing: Bool
     @State private var colorResetToken = 0
     @State private var color: WallpaperColorAdjustment
@@ -69,12 +71,12 @@ struct WallpaperAdjustmentView: View {
     @State private var cornerDragStart: WallpaperPixelCrop?
 
     init(photo: MakerPhoto, startWithColor: Bool = false,
-         save: @escaping (WallpaperPixelCrop, WallpaperColorAdjustment) -> Void) {
+         save: @escaping (WallpaperPixelCrop, WallpaperColorAdjustment, Bool?) -> Void) {
         self.photo = photo
         self.save = save
         _colorEditing = State(initialValue: startWithColor)
         _color = State(initialValue: photo.adjustment.color ?? .init())
-        _ratio = State(initialValue: photo.prefersCarCrop ? .carWallpaper : .free)
+        _ratio = State(initialValue: photo.cadillacCrop == true ? .cadillac : photo.cadillacCrop == false || photo.prefersCarCrop ? .carWallpaper : .free)
     }
 
     private var croppedPhoto: MakerPhoto {
@@ -203,7 +205,7 @@ struct WallpaperAdjustmentView: View {
                     }
                     Button("确定") {
                         guard let crop else { return }
-                        save(crop, color)
+                        save(crop, color, ratio == .cadillac ? true : ratio == .carWallpaper ? false : nil)
                         dismiss()
                     }.disabled(crop == nil)
                 }
@@ -402,7 +404,7 @@ struct WallpaperAdjustmentView: View {
     }
 
     private func canSelect(_ option: Ratio) -> Bool {
-        if option == .carWallpaper { return pixels.width > 0 && pixels.height > 0 }
+        if option == .carWallpaper || option == .cadillac { return pixels.width > 0 && pixels.height > 0 }
         if option == .buick { return pixels == CGSize(width: 6008, height: 934) }
         guard let units = option.units else { return true }
         return Int(pixels.width) >= units.width && Int(pixels.height) >= units.height
@@ -414,8 +416,8 @@ struct WallpaperAdjustmentView: View {
             if option == .buick { showsBuickSizeWarning = true }
             return
         }
-        if option == .carWallpaper {
-            crop = MakerPhoto.carCrop(pixels)
+        if option == .carWallpaper || option == .cadillac {
+            crop = MakerPhoto.carCrop(pixels, cadillac: option == .cadillac)
             ratio = option
             zoom = 1
             return
