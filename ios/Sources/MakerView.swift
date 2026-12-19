@@ -129,70 +129,72 @@ struct ComposeWallpaperView: View {
                                 .padding(6)
                             }
                         }
-                        .overlay(alignment: .bottomTrailing) {
-                            if photo != nil {
-                                Text(outputLabel)
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(.black.opacity(0.65), in: Capsule())
-                                    .padding(8)
-                                    .padding(.bottom, previewPhotoID == photo?.id && preview != nil ? 36 : 0)
-                                    .allowsHitTesting(false)
-                                    .accessibilityLabel(outputSize == .zero ? outputLabel : "输出尺寸 \(outputLabel)")
-                                    .accessibilityIdentifier("maker.output")
-                            }
-                        }
                         .clipShape(RoundedRectangle(cornerRadius: 18))
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel("当前壁纸预览")
                         .accessibilityIdentifier("maker.preview")
-                    if photos.count > 1 || canAddCarPhoto {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(Array(photos.enumerated()), id: \.element.id) { index, item in
-                                    Button { current = index } label: {
-                                        VStack(spacing: 4) {
-                                            MakerThumbnail(url: item.url)
-                                                .frame(width: 72, height: 48)
-                                                .clipShape(RoundedRectangle(cornerRadius: 9))
-                                                .overlay(alignment: .topTrailing) {
-                                                    if current == index {
-                                                        Image(systemName: "checkmark.circle.fill")
-                                                            .font(.caption.weight(.semibold))
-                                                            .foregroundStyle(.white, CanvasTheme.accent)
-                                                            .padding(3)
-                                                    }
+                    if photo != nil {
+                        HStack(alignment: .bottom, spacing: 8) {
+                            if photos.count > 1 || canAddCarPhoto {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 10) {
+                                        ForEach(Array(photos.enumerated()), id: \.element.id) { index, item in
+                                            Button { current = index } label: {
+                                                VStack(spacing: 4) {
+                                                    MakerThumbnail(url: item.url)
+                                                        .frame(width: 72, height: 48)
+                                                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                                                        .overlay(alignment: .topTrailing) {
+                                                            if current == index {
+                                                                Image(systemName: "checkmark.circle.fill")
+                                                                    .font(.caption.weight(.semibold))
+                                                                    .foregroundStyle(.white, CanvasTheme.accent)
+                                                                    .padding(3)
+                                                            }
+                                                        }
+                                                        .allowsHitTesting(false)
+                                                        .accessibilityHidden(true)
+                                                    Text(item.carRole?.title ?? "第 \(index + 1) 张")
+                                                        .font(.caption2)
                                                 }
-                                                .allowsHitTesting(false)
-                                                .accessibilityHidden(true)
-                                            Text(item.carRole?.title ?? "第 \(index + 1) 张")
-                                                .font(.caption2)
+                                                .padding(5)
+                                                .background(current == index ? CanvasTheme.accent.opacity(0.15) : Color.clear,
+                                                            in: RoundedRectangle(cornerRadius: 12))
+                                                .contentShape(Rectangle())
+                                            }.buttonStyle(.plain).disabled(locked)
+                                                .accessibilityAddTraits(current == index ? .isSelected : [])
+                                                .accessibilityIdentifier("maker.thumbnail.\(index)")
                                         }
-                                        .padding(5)
-                                        .background(current == index ? CanvasTheme.accent.opacity(0.15) : Color.clear,
-                                                    in: RoundedRectangle(cornerRadius: 12))
-                                        .contentShape(Rectangle())
-                                    }.buttonStyle(.plain).disabled(locked)
-                                        .accessibilityAddTraits(current == index ? .isSelected : [])
-                                        .accessibilityIdentifier("maker.thumbnail.\(index)")
-                                }
-                                if canAddCarPhoto {
-                                    Button { secondPhotoTarget = photo } label: {
-                                        Image(systemName: "plus")
-                                            .font(.system(size: 20, weight: .medium))
-                                            .foregroundStyle(CanvasTheme.accent)
-                                            .frame(width: 48, height: 48)
-                                            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9))
-                                            .contentShape(Rectangle())
+                                        if canAddCarPhoto {
+                                            Button { secondPhotoTarget = photo } label: {
+                                                Image(systemName: "plus")
+                                                    .font(.system(size: 20, weight: .medium))
+                                                    .foregroundStyle(CanvasTheme.accent)
+                                                    .frame(width: 48, height: 48)
+                                                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9))
+                                                    .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.plain)
+                                            .disabled(locked)
+                                            .accessibilityLabel("添加一张壁纸")
+                                            .accessibilityIdentifier("maker.addCarPhoto")
+                                        }
                                     }
-                                    .buttonStyle(.plain)
-                                    .disabled(locked)
-                                    .accessibilityLabel("添加一张壁纸")
-                                    .accessibilityIdentifier("maker.addCarPhoto")
                                 }
+                            } else {
+                                Spacer(minLength: 0)
                             }
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text("输出尺寸")
+                                Text(outputSize == .zero ? "读取中…" : outputLabel)
+                                    .monospacedDigit()
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                            .padding(.bottom, 5)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("maker.output")
                         }
                     }
                     if photo != nil {
