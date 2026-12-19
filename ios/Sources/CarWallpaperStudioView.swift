@@ -2,76 +2,106 @@
 import SwiftUI
 
 struct CarWallpaperGalleryPicker: View {
-    let category: GalleryCategory
     var allowsDual = true
     let use: ([GalleryPick]) -> Void
+
+    private enum SectionChoice: String, CaseIterable, Identifiable {
+        case buick, cadillac, other
+        var id: Self { self }
+        var title: String {
+            switch self {
+            case .buick: return "别克"
+            case .cadillac: return "凯迪拉克"
+            case .other: return "其他系列"
+            }
+        }
+    }
+
+    private struct Pair: Decodable, Identifiable {
+        let id: String
+        let title: String
+        let light: RemoteAsset
+        let dark: RemoteAsset
+    }
+
+    private struct PairFeed: Decodable { let items: [Pair] }
+    private struct Import: Identifiable {
+        let id = UUID()
+        let assets: [RemoteAsset]
+        let section: SectionChoice
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var section = SectionChoice.buick
+    @State private var catalog: [SectionChoice: [Pair]] = [:]
     @State private var groups = GalleryCategory.savedSeriesGroups(GalleryCategory.carWallpapers.id)
     @State private var selectedGroupID: String?
     @State private var uploading = false
     @State private var catalogRevision = 0
-    @State private var dual = false
-    @State private var picks: [Int: GalleryPick] = [:]
-    @State private var slot = 0
+    @State private var showDark = false
+    @State private var pendingPair: Pair?
+    @State private var download: Import?
+    @State private var problem: String?
 
-    private var visibleGroups: [SeriesGroup] { groups.filter { $0.hidden == 0 } }
-    private var selectedGroup: SeriesGroup? {
-        visibleGroups.first { $0.id == selectedGroupID } ?? visibleGroups.first
+    private var legacyGroups: [SeriesGroup] {
+        groups.filter { $0.hidden == 0 }
     }
-    private var displayedCategory: GalleryCategory {
-        guard let group = selectedGroup else { return category }
-        return GalleryCategory(id: group.id, title: group.title, kind: "catalog", hidden: group.hidden)
+    private var legacyGroup: SeriesGroup? {
+        legacyGroups.first { $0.id == selectedGroupID } ?? legacyGroups.first
     }
 
     var body: some View {
-        let activeSlot = slot
-        let dualMode = dual
         VStack(spacing: 8) {
-            GallerySeriesBar(groups: visibleGroups, selectedID: selectedGroup?.id, select: { selectedGroupID = $0 }) {
-                uploading = true
-            }
-            Divider()
-            if let author = selectedGroup?.author, !author.isEmpty {
-                Text("作者：\(author)").font(.footnote).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
-            }
-            if allowsDual {
-                Picker("壁纸模式", selection: $dual) {
-                    Text("单图").tag(false)
-                    Text("浅色＋深色").tag(true)
+            HStack {
+                Picker("车机壁纸分类", selection: $section) {
+                    ForEach(SectionChoice.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .padding(.horizontal)
-                .onCompatibleChange(of: dual) { _, _ in picks = [:]; slot = 0 }
-            }
-
-            if dual {
-                HStack {
-                    ForEach(0..<2) { index in
-                        let title = index == 0 ? "浅色" : "深色"
-                        Button(picks[index] == nil ? "选择\(title)" : "已选\(title)") { slot = index }
-                            .buttonStyle(.bordered)
-                            .tint(slot == index ? CanvasTheme.accent : .secondary)
-                            .accessibilityAddTraits(slot == index ? .isSelected : [])
+                if section != .other {
+                    Button { uploading = true } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .frame(width: 44, height: 44)
                     }
-                    if let light = picks[0], let dark = picks[1] {
-                        Spacer()
-                        Button("前往壁纸页") { finish([light, dark]) }.buttonStyle(.borderedProminent)
-                    }
-                }.padding(.horizontal)
-            }
-
-            ServerWallpaperGalleryView(category: displayedCategory, seriesGrid: true, onRefresh: reloadGroups) { pick in
-                guard dualMode == dual else { return }
-                if dualMode {
-                    picks[activeSlot] = pick
-                    if slot == activeSlot && picks[1 - activeSlot] == nil { slot = 1 - activeSlot }
-                } else {
-                    finish([pick])
+                    .accessibilityLabel("上传壁纸")
                 }
             }
-            .id("\(displayedCategory.id)-\(catalogRevision)")
+            .padding(.horizontal)
+            .disabled(download != nil)
+            if let problem {
+                Text(problem).font(.footnote).foregroundStyle(.secondary)
+                    .padding(.horizontal)
+            }
+            if section == .other {
+                legacyGallery
+            } else {
+                pairedGallery
+            }
         }
-        .task { await reloadGroups() }
+        .task(id: section) {
+            problem = nil
+            if section == .other { await reloadGroups() }
+            else { await reloadPairs(section) }
+        }
+        .task(id: reduceMotion || section == .other) {
+            showDark = false
+            guard !reduceMotion, section != .other else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+                withAnimation(.easeInOut(duration: 0.65)) { showDark.toggle() }
+            }
+        }
+        .task(id: download?.id) {
+            guard let download else { return }
+            await importPhotos(download)
+        }
+        .confirmationDialog("选择一张壁纸", isPresented: Binding(
+            get: { pendingPair != nil },
+            set: { if !$0 { pendingPair = nil } }
+        ), presenting: pendingPair) { pair in
+            Button("浅色壁纸") { download = Import(assets: [pair.light], section: section) }
+            Button("深色壁纸") { download = Import(assets: [pair.dark], section: section) }
+            Button("取消", role: .cancel) {}
+        }
         .sheet(isPresented: $uploading, onDismiss: {
             Task {
                 await reloadGroups()
@@ -82,16 +112,164 @@ struct CarWallpaperGalleryPicker: View {
         }
     }
 
+    private var pairedGallery: some View {
+        ScrollView {
+            if let pairs = catalog[section] {
+                if pairs.isEmpty {
+                    Text("暂无此车型的浅深壁纸")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 30)
+                }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 14) {
+                    ForEach(pairs) { pair in
+                        Button {
+                            if allowsDual { download = Import(assets: [pair.light, pair.dark], section: section) }
+                            else { pendingPair = pair }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                CarWallpaperPairPreview(light: pair.light, dark: pair.dark, showDark: showDark)
+                                    .aspectRatio(4, contentMode: .fit)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                Text(pair.title).font(.caption.weight(.medium)).lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(pair.title)
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+                .disabled(download != nil)
+            } else {
+                ProgressView().padding(.top, 30)
+            }
+        }
+        .refreshable { await reloadPairs(section) }
+        .overlay {
+            if download != nil {
+                ProgressView("正在载入壁纸…")
+                    .padding()
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+    }
+
+    private var legacyGallery: some View {
+        VStack(spacing: 8) {
+            GallerySeriesBar(groups: legacyGroups, selectedID: legacyGroup?.id, select: { selectedGroupID = $0 }) {
+                uploading = true
+            }
+            if let group = legacyGroup {
+                if let author = group.author, !author.isEmpty {
+                    Text("作者：\(author)").font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
+                }
+                let category = GalleryCategory(id: group.id, title: group.title, kind: "catalog", hidden: group.hidden)
+                ServerWallpaperGalleryView(category: category, seriesGrid: true, onRefresh: reloadGroups) { pick in
+                    use([GalleryPick(data: pick.data, source: "car_wallpapers", assetID: pick.assetID)])
+                }
+                .id("\(group.id)-\(catalogRevision)")
+            } else {
+                Text("暂无其他系列").foregroundStyle(.secondary).padding(.top, 24)
+                Spacer()
+            }
+        }
+    }
+
+    private func reloadPairs(_ brand: SectionChoice) async {
+        let key = "car-pairs-\(brand.rawValue)"
+        if let data = CatalogLibrary.savedData(key), let saved = try? JSONDecoder().decode(PairFeed.self, from: data) {
+            catalog[brand] = saved.items
+        }
+        guard ServiceGate.enabled else {
+            if catalog[brand] == nil { catalog[brand] = [] }
+            return
+        }
+        do {
+            let url = ServiceGate.join("v1/car-wallpaper/gallery/pairs/\(brand.rawValue)")
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            let feed = try JSONDecoder().decode(PairFeed.self, from: data)
+            try Task.checkCancellation()
+            CatalogLibrary.rememberData(data, name: key)
+            catalog[brand] = feed.items
+            if section == brand { problem = nil }
+        } catch {
+            guard !Task.isCancelled else { return }
+            if catalog[brand] == nil { catalog[brand] = [] }
+            if section == brand { problem = "暂时无法加载双图，请下拉重试。" }
+        }
+    }
+
     private func reloadGroups() async {
         if let items = await GalleryCategory.fetchSeriesGroups(GalleryCategory.carWallpapers.id), !Task.isCancelled {
             groups = items
         }
     }
 
-    private func finish(_ images: [GalleryPick]) {
-        picks = [:]
-        slot = 0
-        use(images.map { GalleryPick(data: $0.data, source: "car_wallpapers", assetID: $0.assetID) })
+    private func importPhotos(_ request: Import) async {
+        problem = nil
+        defer { if download?.id == request.id { download = nil } }
+        do {
+            var picks: [GalleryPick] = []
+            for asset in request.assets {
+                let item = CatalogItem(id: asset.id, title: asset.title, remote: asset)
+                let data = try await CatalogLibrary.originalData(item)
+                try Task.checkCancellation()
+                picks.append(GalleryPick(data: data, source: "car_wallpapers", assetID: asset.id,
+                                         cadillacCrop: request.section == .cadillac))
+            }
+            use(picks)
+        } catch {
+            if !Task.isCancelled { problem = "载入壁纸失败，请重试。" }
+        }
+    }
+}
+
+private struct CarWallpaperPairPreview: View {
+    let light: RemoteAsset
+    let dark: RemoteAsset
+    let showDark: Bool
+    @State private var lightImage: UIImage?
+    @State private var darkImage: UIImage?
+
+    var body: some View {
+        Rectangle().fill(.quaternary)
+            .overlay {
+                GeometryReader { geometry in
+                    ZStack {
+                        if let image = lightImage ?? darkImage {
+                            frame(image, size: geometry.size)
+                        }
+                        if lightImage != nil, let darkImage {
+                            frame(darkImage, size: geometry.size)
+                                .opacity(showDark ? 1 : 0)
+                        }
+                    }
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                }
+            }
+            .clipped()
+            .accessibilityHidden(true)
+            .task(id: light) {
+                let item = CatalogItem(id: light.id, title: light.title, remote: light)
+                let image = await CatalogLibrary.thumbnail(item)
+                if !Task.isCancelled { lightImage = image }
+            }
+            .task(id: dark) {
+                let item = CatalogItem(id: dark.id, title: dark.title, remote: dark)
+                let image = await CatalogLibrary.thumbnail(item)
+                if !Task.isCancelled { darkImage = image }
+            }
+    }
+
+    private func frame(_ image: UIImage, size: CGSize) -> some View {
+        Image(uiImage: image).resizable().scaledToFit()
+            .frame(width: size.width, height: size.height)
+            .clipped()
     }
 }
 

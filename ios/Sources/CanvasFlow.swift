@@ -37,6 +37,7 @@ struct GalleryPick {
     var data: Data
     var source: String
     var assetID: String? = nil
+    var cadillacCrop: Bool? = nil
 }
 
 struct GalleryImport: Identifiable {

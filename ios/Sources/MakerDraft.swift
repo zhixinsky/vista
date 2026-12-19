@@ -81,7 +81,7 @@ enum MakerDraft {
         if photo.prefersCarCrop {
             do {
                 let size = try WallpaperRenderer.pixelSize(photo.url)
-                let cadillac = size == MakerPhoto.cadillacWallpaperSize
+                let cadillac = pick.cadillacCrop ?? (size == MakerPhoto.cadillacWallpaperSize)
                 photo.cadillacCrop = cadillac
                 photo.adjustment.pixelCrop = MakerPhoto.carCrop(size, cadillac: cadillac)
             }
@@ -97,7 +97,8 @@ enum MakerDraft {
         var imported: [MakerPhoto] = []
         do {
             for (pick, role) in zip(picks, roles) {
-                var photo = try importGalleryPhoto(GalleryPick(data: pick.data, source: "car_wallpapers", assetID: pick.assetID))
+                var photo = try importGalleryPhoto(GalleryPick(data: pick.data, source: "car_wallpapers",
+                                                              assetID: pick.assetID, cadillacCrop: pick.cadillacCrop))
                 photo.carGroup = group
                 photo.carRole = role
                 photo.sourceName = role.title

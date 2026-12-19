@@ -197,7 +197,7 @@ struct WallpaperGalleryView: View {
     @ViewBuilder
     private func categoryPage(_ category: Source) -> some View {
         switch category.id == Source.carWallpapers.id ? Source.carWallpapers.kind : category.kind {
-        case "car_wallpapers": CarWallpaperGalleryPicker(category: category, allowsDual: allowsCarDual, use: useCarPhotos)
+        case "car_wallpapers": CarWallpaperGalleryPicker(allowsDual: allowsCarDual, use: useCarPhotos)
         case "stock": ServerWallpaperGalleryView(category: category, use: use)
         case "share": SharedWallpaperGalleryView(use: use)
         case "bing": BingWallpaperGalleryView(use: use)
