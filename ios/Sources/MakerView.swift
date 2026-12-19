@@ -134,7 +134,7 @@ struct ComposeWallpaperView: View {
                         .accessibilityLabel("当前壁纸预览")
                         .accessibilityIdentifier("maker.preview")
                     if photo != nil {
-                        HStack(alignment: .bottom, spacing: 8) {
+                        HStack(alignment: .top, spacing: 8) {
                             if photos.count > 1 || canAddCarPhoto {
                                 ScrollView(.horizontal, showsIndicators: false) {
                                     HStack(spacing: 10) {
@@ -184,17 +184,13 @@ struct ComposeWallpaperView: View {
                             } else {
                                 Spacer(minLength: 0)
                             }
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text("输出尺寸")
-                                Text(outputSize == .zero ? "读取中…" : outputLabel)
-                                    .monospacedDigit()
-                            }
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.trailing)
-                            .padding(.bottom, 5)
-                            .accessibilityElement(children: .combine)
-                            .accessibilityIdentifier("maker.output")
+                            Text("输出尺寸：\(outputSize == .zero ? "读取中…" : outputLabel)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.top, 5)
+                                .accessibilityIdentifier("maker.output")
                         }
                     }
                     if photo != nil {
