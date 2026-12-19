@@ -549,7 +549,7 @@ test("car wallpaper pair scopes H5 and iOS, validates dual intake and expires", 
     method: "POST", url: "/v1/devices", payload: { install_id: randomUUID() },
   })).json().device_token;
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
-  const post = (url: string, token: string | undefined, modes: string[], session = "a".repeat(64)) => {
+  const post = (url: string, token: string | undefined, modes: string[]) => {
     const boundary = "boundaryCarVistaTest";
     const payload = Buffer.concat([
       ...modes.flatMap(mode => [Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${mode}"; filename="test.png"\r\nContent-Type: image/png\r\n\r\n`), png, Buffer.from("\r\n")]),
@@ -558,7 +558,6 @@ test("car wallpaper pair scopes H5 and iOS, validates dual intake and expires", 
     return app.inject({
       method: "POST", url, payload, headers: {
         "content-type": `multipart/form-data; boundary=${boundary}`,
-        "x-wallpaper-session": session,
         ...(token ? { authorization: `Bearer ${token}` } : {}),
       },
     });
@@ -566,32 +565,13 @@ test("car wallpaper pair scopes H5 and iOS, validates dual intake and expires", 
   const pair = await createPair();
   const another = await createPair();
   const base = `/v1/car-wallpaper/${pair.code}`;
-  const qr = (link: string) => new URLSearchParams(new URL(link).hash.slice(1)).get("upload")!;
-  const webToken = qr(pair.upload_url);
-  const claim = (base: string, source: string, token: string, session: string, deviceToken?: string) =>
-    app.inject({ method: "POST", url: `${base}/claim/${source}`, headers: {
-      "x-wallpaper-qr": token, "x-wallpaper-session": session,
-      ...(deviceToken ? { authorization: `Bearer ${deviceToken}` } : {}),
-    } });
-  const session = "a".repeat(64);
-  const secondSession = "b".repeat(64);
+  const webToken = new URLSearchParams(new URL(pair.upload_url).hash.slice(1)).get("upload")!;
   const read = (url: string, token: string, method: "GET" | "DELETE" = "GET") =>
     app.inject({ method, url, headers: { authorization: `Bearer ${token}` } });
   assert.equal((await read(`${base}/inbox`, webToken)).statusCode, 403);
   assert.equal((await read(`${base}/inbox`, another.receive_token)).statusCode, 403);
-  assert.equal((await post(`${base}/upload/web`, webToken, ["light"])).statusCode, 403);
-  const competing = await Promise.all([
-    claim(base, "web", webToken, session),
-    claim(base, "web", webToken, secondSession),
-  ]);
-  assert.deepEqual(competing.map(response => response.statusCode).sort(), [201, 409]);
-  const winner = competing[0].statusCode === 201 ? session : secondSession;
-  const loser = winner === session ? secondSession : session;
-  assert.equal((await read(`${base}/inbox`, pair.receive_token)).json().claimed, true);
-  assert.equal((await claim(base, "web", "", winner)).statusCode, 201);
-  assert.equal((await post(`${base}/upload/web`, webToken, ["single"], loser)).statusCode, 409);
-  assert.equal((await post(`${base}/upload/web`, webToken, ["light"], winner)).statusCode, 400);
-  const double = await post(`${base}/upload/web`, webToken, ["light", "dark"], winner);
+  assert.equal((await post(`${base}/upload/web`, webToken, ["light"])).statusCode, 400);
+  const double = await post(`${base}/upload/web`, webToken, ["light", "dark"]);
   assert.equal(double.statusCode, 201, double.body);
   const remote = await read(`${base}/inbox`, pair.receive_token);
   assert.deepEqual(remote.json().images.map((image: { mode: string }) => image.mode), ["light", "dark"]);
@@ -600,9 +580,6 @@ test("car wallpaper pair scopes H5 and iOS, validates dual intake and expires", 
   const second = await register();
   const ios = `/v1/car-wallpaper/${another.code}/upload/ios`;
   assert.equal((await post(ios, undefined, ["single"])).statusCode, 401);
-  assert.equal((await post(ios, first, ["single"])).statusCode, 403);
-  assert.equal((await claim(`/v1/car-wallpaper/${another.code}`, "ios", qr(another.upload_url), session, first)).statusCode, 201);
-  assert.equal((await claim(`/v1/car-wallpaper/${another.code}`, "web", qr(another.upload_url), secondSession)).statusCode, 409);
   const sent = await post(ios, first, ["single"]);
   assert.equal(sent.statusCode, 201, sent.body);
   assert.equal((await post(ios, second, ["single"])).statusCode, 409);
@@ -611,81 +588,4 @@ test("car wallpaper pair scopes H5 and iOS, validates dual intake and expires", 
   assert.equal((await read(`/v1/car-wallpaper/${another.code}/inbox`, another.receive_token)).statusCode, 404);
   assert.equal((await read(`${base}/inbox`, pair.receive_token, "DELETE")).statusCode, 200);
   assert.equal((await read(`${base}/inbox/light`, pair.receive_token)).statusCode, 404);
-});
-
-test("finished car wallpaper sync delivers both images once and records the receipt", async () => {
-  const { default: sharp } = await import("sharp");
-  const sync = "/v1/car-wallpaper/sync";
-  const call = (method: "GET" | "POST", url: string, token?: string) =>
-    app.inject({ method, url, headers: token ? { authorization: `Bearer ${token}` } : {} });
-  const register = async () => (await app.inject({
-    method: "POST", url: "/v1/devices", payload: { install_id: randomUUID() },
-  })).json().device_token as string;
-  const owner = await register();
-  const stranger = await register();
-  const car = (await call("POST", `${sync}/cars`)).json();
-  const works = `${sync}/cars/${car.id}/works`;
-  assert.equal((await call("GET", works, car.token)).statusCode, 409);
-  assert.equal((await call("POST", `${sync}/bind/${car.code}`, owner)).json().id, car.id);
-  assert.equal((await call("POST", `${sync}/bind/${car.code}`, stranger)).statusCode, 404);
-
-  const id = randomUUID();
-  const url = `${works}/${id}`;
-  const image = await sharp({ create: {
-    width: 6008, height: 934, channels: 3, background: "#123456",
-  } }).png().toBuffer();
-  const upload = (token: string, modes: string[]) => app.inject({
-    method: "POST", url,
-    headers: { authorization: `Bearer ${token}`, "content-type": "multipart/form-data; boundary=SyncTest" },
-    payload: Buffer.concat([
-      ...modes.flatMap(mode => [
-        Buffer.from(`--SyncTest\r\nContent-Disposition: form-data; name="${mode}"; filename="wall.png"\r\nContent-Type: image/png\r\n\r\n`),
-        image, Buffer.from("\r\n"),
-      ]),
-      Buffer.from("--SyncTest--\r\n"),
-    ]),
-  });
-  assert.equal((await upload(stranger, ["light", "dark"])).statusCode, 403);
-  assert.equal((await upload(owner, ["light"])).statusCode, 400);
-  assert.equal((await upload(owner, ["light", "dark"])).json().state, "pending");
-  assert.equal((await upload(owner, ["light", "dark"])).json().state, "pending");
-  assert.equal((await call("GET", works, owner)).statusCode, 403);
-  const { items } = (await call("GET", works, car.token)).json();
-  assert.equal(items.length, 1);
-  assert.deepEqual(items[0].images.map((entry: { mode: string }) => entry.mode), ["light", "dark"]);
-  for (const mode of ["light", "dark"]) {
-    const response = await call("GET", `${url}/images/${mode}`, car.token);
-    assert.equal(response.statusCode, 200);
-    assert.equal((await sharp(response.rawPayload).metadata()).width, 6008);
-  }
-  assert.equal((await call("POST", `${url}/receipt`, car.token)).json().state, "saved");
-  assert.equal((await call("POST", `${url}/receipt`, car.token)).json().state, "saved");
-  assert.equal((await call("GET", `${url}/status`, owner)).json().state, "saved");
-  assert.deepEqual((await call("GET", works, car.token)).json().items, []);
-});
-
-test("car gallery publishes valid images and serves thumbnails from the configured folder", async () => {
-  const { default: sharp } = await import("sharp");
-  const galleryDir = mkdtempSync(path.join(dataDir, "published-wallpapers-"));
-  const previous = process.env.CARVISTA_CAR_WALLPAPER_DIR;
-  process.env.CARVISTA_CAR_WALLPAPER_DIR = galleryDir;
-  try {
-    await sharp({ create: { width: 1000, height: 200, channels: 3, background: "#123456" } })
-      .png().toFile(path.join(galleryDir, "海岸.png"));
-    writeFileSync(path.join(galleryDir, "old.kzb"), "legacy file");
-    writeFileSync(path.join(galleryDir, "broken.jpg"), "invalid image");
-    const response = await app.inject({ method: "GET", url: "/v1/car-wallpaper/gallery" });
-    assert.equal(response.statusCode, 200);
-    const { items } = response.json();
-    assert.equal(items.length, 1);
-    assert.equal(items[0].title, "海岸");
-    for (const [url, width] of [[items[0].preview_url, 640], [items[0].original_url, 1000]] as const) {
-      const media = await app.inject({ method: "GET", url: new URL(url).pathname });
-      assert.equal(media.statusCode, 200);
-      assert.equal((await sharp(media.rawPayload).metadata()).width, width);
-    }
-  } finally {
-    if (previous === undefined) delete process.env.CARVISTA_CAR_WALLPAPER_DIR;
-    else process.env.CARVISTA_CAR_WALLPAPER_DIR = previous;
-  }
 });

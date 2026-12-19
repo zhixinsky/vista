@@ -18,9 +18,8 @@ const digest = (value: string | Buffer) => createHash("sha256").update(value).di
 
 type Mode = "single" | "light" | "dark";
 type Image = { mode: Mode; width: number; height: number; bytes: number; sha256: string };
-type Source = "ios" | "web";
-type Manifest = { blob: string; images: Image[]; source: Source };
-type Pair = { code: string; upload_hash: string; receive_hash: string; owner: string | null; claim_hash: string | null; claim_source: Source | null; manifest: string | null; expires: string };
+type Manifest = { blob: string; images: Image[]; source: "ios" | "web" };
+type Pair = { code: string; upload_hash: string; receive_hash: string; owner: string | null; manifest: string | null; expires: string };
 
 @Controller("v1/car-wallpaper")
 export class CarWallpaperController implements OnModuleInit, OnModuleDestroy {
@@ -62,33 +61,6 @@ export class CarWallpaperController implements OnModuleInit, OnModuleDestroy {
     throw new HttpException("无法生成配对码", 503);
   }
 
-  @Post(":code/claim/:source")
-  async claim(@Param("code") code: string, @Param("source") source: string, @Req() request: FastifyRequest,
-              @Res({ passthrough: true }) reply: FastifyReply) {
-    this.noCache(reply);
-    if (source !== "ios" && source !== "web") throw new HttpException("配对方式无效", 404);
-    if (this.limit.limited(`car-wallclaim:${request.ip}`, 90, 300)) throw new HttpException("配对过于频繁", 429);
-    const owner = source === "ios" ? (await this.devices.require(request)).id : null;
-    const row = await this.pairRow(code);
-    if (row.claim_hash) {
-      this.authorizeUpload(row, request, source, owner);
-      return { state: row.manifest ? "ready" : "claimed" };
-    }
-    this.checkToken(request.headers["x-wallpaper-qr"], row.upload_hash);
-    const claimHash = this.sessionHash(request);
-    const now = Date.now();
-    const claimed = await this.db.$executeRaw`UPDATE v2_car_wallpaper_pairs
-      SET claim_hash = ${claimHash}, claim_source = ${source}, owner = ${owner}, expires = ${now + 20 * 60_000}
-      WHERE code = ${row.code} AND upload_hash = ${row.upload_hash} AND expires > ${now}
-        AND claim_hash IS NULL AND manifest IS NULL`;
-    if (!claimed) {
-      const current = await this.pairRow(code);
-      this.authorizeUpload(current, request, source, owner);
-      return { state: current.manifest ? "ready" : "claimed" };
-    }
-    return { state: "claimed" };
-  }
-
   @Post(":code/upload/ios")
   async uploadIOS(@Param("code") code: string, @Req() request: FastifyRequest,
                   @Res({ passthrough: true }) reply: FastifyReply) {
@@ -103,6 +75,7 @@ export class CarWallpaperController implements OnModuleInit, OnModuleDestroy {
                   @Res({ passthrough: true }) reply: FastifyReply) {
     this.noCache(reply);
     const row = await this.pairRow(code);
+    this.check(request, row.upload_hash);
     if (this.limit.limited(`car-wallweb:${row.code}`, 10, 300)) throw new HttpException("上传过于频繁", 429);
     return this.upload(row, request, "web", null);
   }
@@ -113,8 +86,8 @@ export class CarWallpaperController implements OnModuleInit, OnModuleDestroy {
     this.noCache(reply);
     const row = await this.receiver(code, request);
     const manifest = this.manifest(row);
-    return manifest ? { state: "ready", source: manifest.source, images: manifest.images, expires_at: Number(row.expires) }
-      : { state: "waiting", claimed: Boolean(row.claim_hash), expires_at: Number(row.expires) };
+    return manifest ? { state: "ready", source: manifest.source, images: manifest.images }
+      : { state: "waiting", expires_at: Number(row.expires) };
   }
 
   @Get(":code/inbox/:mode")
@@ -133,16 +106,15 @@ export class CarWallpaperController implements OnModuleInit, OnModuleDestroy {
                @Res({ passthrough: true }) reply: FastifyReply) {
     this.noCache(reply);
     const row = await this.receiver(code, request);
-    const [deleted] = await this.db.$queryRaw<Array<{ manifest: string | null }>>`DELETE FROM v2_car_wallpaper_pairs
-      WHERE code = ${row.code} AND receive_hash = ${row.receive_hash} RETURNING manifest`;
-    if (!deleted) throw new HttpException("配对已结束", 404);
-    const manifest = deleted.manifest ? JSON.parse(deleted.manifest) as Manifest : null;
+    const deleted = await this.db.$executeRaw`DELETE FROM v2_car_wallpaper_pairs
+      WHERE code = ${row.code} AND receive_hash = ${row.receive_hash} AND manifest IS ${row.manifest}`;
+    if (!deleted) throw new HttpException("配对状态刚有更新，请重试", 409);
+    const manifest = this.manifest(row);
     if (manifest) await rm(this.folder(manifest.blob), { recursive: true, force: true });
     return { ok: true };
   }
 
   private async upload(row: Pair, request: FastifyRequest, source: Manifest["source"], owner: string | null) {
-    this.authorizeUpload(row, request, source, owner);
     const existing = this.manifest(row);
     if (existing) {
       if (existing.source !== source || row.owner !== owner) throw new HttpException("该配对已提交", 409);
@@ -194,10 +166,9 @@ export class CarWallpaperController implements OnModuleInit, OnModuleDestroy {
       const manifest = JSON.stringify({ blob, images, source } satisfies Manifest);
       committed = (await this.db.$executeRaw`UPDATE v2_car_wallpaper_pairs
         SET manifest = ${manifest}, owner = ${owner}, expires = ${Date.now() + 20 * 60_000}
-        WHERE code = ${row.code} AND claim_hash = ${row.claim_hash} AND expires > ${Date.now()} AND manifest IS NULL`) === 1;
+        WHERE code = ${row.code} AND upload_hash = ${row.upload_hash} AND expires > ${Date.now()} AND manifest IS NULL`) === 1;
       if (!committed) {
         const current = await this.pairRow(row.code);
-        this.authorizeUpload(current, request, source, owner);
         const previous = this.manifest(current);
         if (previous?.source === source && current.owner === owner) return { state: "ready", images: previous.images };
         throw new HttpException("该配对已提交或失效", 409);
@@ -210,7 +181,7 @@ export class CarWallpaperController implements OnModuleInit, OnModuleDestroy {
 
   private async receiver(code: string, request: FastifyRequest) {
     const row = await this.pairRow(code);
-    this.checkToken(/^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1], row.receive_hash);
+    this.check(request, row.receive_hash);
     if (this.limit.limited(`car-wallread:${row.code}`, 300, 300)) throw new HttpException("请求过于频繁", 429);
     return row;
   }
@@ -218,32 +189,15 @@ export class CarWallpaperController implements OnModuleInit, OnModuleDestroy {
   private async pairRow(raw: string): Promise<Pair> {
     const code = raw.trim().toUpperCase();
     if (!CODE.test(code)) throw new HttpException("配对码无效", 404);
-    const [row] = await this.db.$queryRaw<Pair[]>`SELECT code, upload_hash, receive_hash, owner, claim_hash, claim_source, manifest,
+    const [row] = await this.db.$queryRaw<Pair[]>`SELECT code, upload_hash, receive_hash, owner, manifest,
       CAST(expires AS TEXT) AS expires FROM v2_car_wallpaper_pairs WHERE code = ${code}`;
     if (!row || Number(row.expires) <= Date.now()) throw new HttpException("配对已过期，请重新扫码", 404);
     return row;
   }
 
-  private sessionHash(request: FastifyRequest) {
-    const session = request.headers["x-wallpaper-session"];
-    if (typeof session !== "string" || !/^[a-f0-9]{64}$/.test(session)) {
-      throw new HttpException("请重新扫描车机二维码配对", 403);
-    }
-    return digest(session);
-  }
-
-  private authorizeUpload(row: Pair, request: FastifyRequest, source: Source, owner: string | null) {
-    const hash = this.sessionHash(request);
-    if (!row.claim_hash) throw new HttpException("请先扫描车机二维码配对", 403);
-    if (source !== row.claim_source || owner !== row.owner ||
-        !timingSafeEqual(Buffer.from(row.claim_hash, "hex"), Buffer.from(hash, "hex"))) {
-      throw new HttpException("这个二维码已被使用，请在车机上重新配对", 409);
-    }
-  }
-
-  private checkToken(token: unknown, hash: string) {
-    if (typeof token !== "string" || !SECRET.test(token) ||
-        !timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(digest(token), "hex"))) {
+  private check(request: FastifyRequest, hash: string) {
+    const token = /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1] || "";
+    if (!SECRET.test(token) || !timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(digest(token), "hex"))) {
       throw new HttpException("配对凭证无效", 403);
     }
   }
@@ -262,7 +216,7 @@ export class CarWallpaperController implements OnModuleInit, OnModuleDestroy {
   }
 
   private async cleanup() {
-    const expired = await this.db.$queryRaw<Pair[]>`SELECT code, upload_hash, receive_hash, owner, claim_hash, claim_source, manifest,
+    const expired = await this.db.$queryRaw<Pair[]>`SELECT code, upload_hash, receive_hash, owner, manifest,
       CAST(expires AS TEXT) AS expires FROM v2_car_wallpaper_pairs WHERE expires <= ${Date.now()} LIMIT 50`;
     for (const item of expired) {
       const deleted = await this.db.$executeRaw`DELETE FROM v2_car_wallpaper_pairs
