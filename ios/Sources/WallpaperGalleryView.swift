@@ -103,6 +103,7 @@ struct WallpaperGalleryView: View {
     typealias Source = GalleryCategory
     let use: (GalleryPick) -> Void
     let useCarPhotos: ([GalleryPick]) -> Void
+    let allowsCarDual: Bool
     @Binding var source: Source
     @Binding var focusSeriesGroupID: String?
     @Environment(\.scenePhase) private var scenePhase
@@ -110,9 +111,11 @@ struct WallpaperGalleryView: View {
     @State private var galleryVisible = false
     @EnvironmentObject private var model: WorkshopModel
     init(use: @escaping (GalleryPick) -> Void, useCarPhotos: @escaping ([GalleryPick]) -> Void,
-         source: Binding<Source>, focusSeriesGroupID: Binding<String?> = .constant(nil)) {
+         source: Binding<Source>, focusSeriesGroupID: Binding<String?> = .constant(nil),
+         allowsCarDual: Bool = true) {
         self.use = use
         self.useCarPhotos = useCarPhotos
+        self.allowsCarDual = allowsCarDual
         _source = source
         _focusSeriesGroupID = focusSeriesGroupID
     }
@@ -194,7 +197,7 @@ struct WallpaperGalleryView: View {
     @ViewBuilder
     private func categoryPage(_ category: Source) -> some View {
         switch category.id == Source.carWallpapers.id ? Source.carWallpapers.kind : category.kind {
-        case "car_wallpapers": CarWallpaperGalleryPicker(category: category, use: useCarPhotos)
+        case "car_wallpapers": CarWallpaperGalleryPicker(category: category, allowsDual: allowsCarDual, use: useCarPhotos)
         case "stock": ServerWallpaperGalleryView(category: category, use: use)
         case "share": SharedWallpaperGalleryView(use: use)
         case "bing": BingWallpaperGalleryView(use: use)

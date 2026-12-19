@@ -22,11 +22,23 @@ final class WallpaperLayoutTests: XCTestCase {
         let dark = app.buttons["maker.thumbnail.1"]
         let current = app.staticTexts["maker.currentPhoto"]
         XCTAssertTrue(dark.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["maker.addCarPhoto"].exists)
         XCTAssertEqual(current.label, "浅色壁纸")
         dark.tap()
         XCTAssertEqual(current.label, "深色壁纸")
         light.tap()
         XCTAssertEqual(current.label, "浅色壁纸")
+    }
+
+    func testSingleOrdinaryPhotoCanOpenSecondPhotoPicker() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-CCGuideSeen", "YES", "-MakerUITestFixture", "-CarVistaOfflineCatalog"]
+        app.launch()
+        let add = app.buttons["maker.addCarPhoto"]
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        add.tap()
+        XCTAssertTrue(app.navigationBars["图库"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["图库"].buttons["相册"].exists)
     }
 
     func testPreviewKeepsFixedRatioAndButtonsStayBelowIt() {

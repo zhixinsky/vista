@@ -74,7 +74,7 @@ struct WallpaperAdjustmentView: View {
         self.save = save
         _colorEditing = State(initialValue: startWithColor)
         _color = State(initialValue: photo.adjustment.color ?? .init())
-        _ratio = State(initialValue: photo.carGroup != nil ? .carWallpaper : .free)
+        _ratio = State(initialValue: photo.prefersCarCrop ? .carWallpaper : .free)
     }
 
     private var croppedPhoto: MakerPhoto {
@@ -196,8 +196,8 @@ struct WallpaperAdjustmentView: View {
                         }.disabled(crop == nil || cropLocked).accessibilityIdentifier("crop.ratio")
                         Button("还原") {
                             showsRatios = false
-                            ratio = photo.carGroup == nil ? .free : .carWallpaper
-                            crop = photo.carGroup == nil ? .full(pixels) : MakerPhoto.carCrop(pixels)
+                            ratio = photo.prefersCarCrop ? .carWallpaper : .free
+                            crop = photo.prefersCarCrop ? MakerPhoto.carCrop(pixels) : .full(pixels)
                             zoom = 1
                         }.disabled(crop == nil || cropLocked)
                     }
@@ -217,7 +217,7 @@ struct WallpaperAdjustmentView: View {
                     try Task.checkCancellation()
                     pixels = size
                     crop = photo.adjustment.pixelCrop.flatMap { $0.fits(size) ? $0 : nil }
-                        ?? (photo.carGroup == nil ? .full(size) : MakerPhoto.carCrop(size))
+                        ?? (photo.prefersCarCrop ? MakerPhoto.carCrop(size) : .full(size))
                     preview = image
                 } catch is CancellationError {
                     return

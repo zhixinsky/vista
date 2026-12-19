@@ -23,6 +23,7 @@ struct MakerPhoto: Identifiable, Codable, Equatable {
     var remoteAssetID: String?
     var carGroup: UUID?
     var carRole: CarRole?
+    var prefersCarCrop: Bool { remoteSource == "car_wallpapers" }
     var url: URL { MakerDraft.directory.appendingPathComponent("\(id).source") }
 
     static func carCrop(_ size: CGSize) -> WallpaperPixelCrop {
@@ -62,19 +63,37 @@ enum MakerDraft {
         return photo
     }
 
+    static func importGalleryPhoto(_ pick: GalleryPick) throws -> MakerPhoto {
+        var photo = try importPhoto(data: pick.data)
+        photo.remoteSource = pick.source
+        photo.remoteAssetID = pick.assetID
+        switch pick.source {
+        case "photo": photo.sourceName = "相册照片"
+        case "buick": photo.sourceName = "别克大联屏"
+        case "stock": photo.sourceName = "默认壁纸"
+        case "share": photo.sourceName = "精选壁纸"
+        case "car_wallpapers": photo.sourceName = "车机壁纸"
+        default: photo.sourceName = "在线图库"
+        }
+        if photo.prefersCarCrop {
+            do { photo.adjustment.pixelCrop = MakerPhoto.carCrop(try WallpaperRenderer.pixelSize(photo.url)) }
+            catch {
+                try? FileManager.default.removeItem(at: photo.url)
+                throw error
+            }
+        }
+        return photo
+    }
+
     static func importCarPhotos(_ picks: [GalleryPick], group: UUID, roles: [MakerPhoto.CarRole]) throws -> [MakerPhoto] {
         var imported: [MakerPhoto] = []
         do {
             for (pick, role) in zip(picks, roles) {
-                var photo = try importPhoto(data: pick.data)
-                imported.append(photo)
+                var photo = try importGalleryPhoto(GalleryPick(data: pick.data, source: "car_wallpapers", assetID: pick.assetID))
                 photo.carGroup = group
                 photo.carRole = role
                 photo.sourceName = role.title
-                photo.remoteSource = "car_wallpapers"
-                photo.remoteAssetID = pick.assetID
-                photo.adjustment.pixelCrop = MakerPhoto.carCrop(try WallpaperRenderer.pixelSize(photo.url))
-                imported[imported.count - 1] = photo
+                imported.append(photo)
             }
             return imported
         } catch {

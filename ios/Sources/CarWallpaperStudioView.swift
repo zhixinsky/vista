@@ -91,7 +91,7 @@ struct CarWallpaperGalleryPicker: View {
     private func finish(_ images: [GalleryPick]) {
         picks = [:]
         slot = 0
-        use(images)
+        use(images.map { GalleryPick(data: $0.data, source: "car_wallpapers", assetID: $0.assetID) })
     }
 }
 
