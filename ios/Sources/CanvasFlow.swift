@@ -661,7 +661,7 @@ struct ApplyWallpaperView: View {
     @EnvironmentObject var model: WorkshopModel
     @Environment(\.dismiss) private var dismiss
     let entries: [SavedWallpaper]
-    var sourcePhotoLabel: String? = nil
+    var showsEachAppearance = false
     @State private var repairTargets: [WallpaperTarget] = []
     @State private var confirmRepair = false
     @State private var confirmation: Replacement?
@@ -675,7 +675,6 @@ struct ApplyWallpaperView: View {
         List {
             Section {
                 Text("选择要替换的车机壁纸。原壁纸会自动备份。")
-                if let sourcePhotoLabel { Text("当前图片：\(sourcePhotoLabel)") }
                 if let failureMessage {
                     Label(failureMessage, systemImage: "exclamationmark.triangle")
                         .font(.subheadline)
@@ -731,10 +730,19 @@ struct ApplyWallpaperView: View {
             .sheet(item: $confirmation, onDismiss: applyConfirmedReplacement) { replacement in
                 CompatibleNavigation {
                     List {
-                        let mode = replacement.targets.first?.mode
-                        if let entry = entries.first(where: { $0.mode == mode }) ?? entries.first,
-                           let image = UIImage(contentsOfFile: entry.preview.path) {
-                            Section("新壁纸") { ApplyImagePreview(image: image, height: 150) }
+                        if showsEachAppearance {
+                            ForEach(replacement.targets) { target in
+                                if let entry = entries.first(where: { $0.mode == target.mode }),
+                                   let image = UIImage(contentsOfFile: entry.preview.path) {
+                                    Section("新\(target.mode)壁纸") { ApplyImagePreview(image: image, height: 150) }
+                                }
+                            }
+                        } else {
+                            let mode = replacement.targets.first?.mode
+                            if let entry = entries.first(where: { $0.mode == mode }) ?? entries.first,
+                               let image = UIImage(contentsOfFile: entry.preview.path) {
+                                Section("新壁纸") { ApplyImagePreview(image: image, height: 150) }
+                            }
                         }
                         Section(replacement.createsCache ? "将写入「\(replacement.name)」" : "将替换「\(replacement.name)」") {
                             if let target = replacement.targets.first(where: \.editable) {

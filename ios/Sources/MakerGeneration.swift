@@ -9,7 +9,7 @@ extension WorkshopModel {
         }.first?.value.first.map { CGSize(width: $0.width, height: $0.height) } ?? lastDetectedWallpaperSize
     }
 
-    func generatePhotos(_ photos: [MakerPhoto], preset: WallpaperPreset, size: CGSize,
+    func generatePhotos(_ photos: [MakerPhoto], preset: WallpaperPreset, size: CGSize, matchCarRoles: Bool = false,
                         completion: @escaping ([[SavedWallpaper]]) -> Void) {
         guard !busy, !photos.isEmpty else { return }
         generationProgress = 0
@@ -17,13 +17,24 @@ extension WorkshopModel {
         work({
             var batches: [[SavedWallpaper]] = []
             var created: [SavedWallpaper] = []
+            let pairedBatch = matchCarRoles ? UUID() : nil
             do {
                 for (index, photo) in photos.enumerated() {
                     try autoreleasepool {
                         let rendered = try WallpaperRenderer.render(url: photo.url, preset: preset, size: size, adjustment: photo.adjustment)
                         let carPlayImage = rendered
-                        let batchID = UUID()
-                        let outputs: [(SavedWallpaper, UIImage)] = ["深色", "浅色"].map { mode in
+                        let batchID = pairedBatch ?? UUID()
+                        let modes: [String]
+                        if matchCarRoles {
+                            switch photo.carRole {
+                            case .light?: modes = ["浅色"]
+                            case .dark?: modes = ["深色"]
+                            default: throw CocoaError(.fileWriteUnknown)
+                            }
+                        } else {
+                            modes = ["深色", "浅色"]
+                        }
+                        let outputs: [(SavedWallpaper, UIImage)] = modes.map { mode in
                             let pixels = carPlayImage.cgImage
                             let entry = SavedWallpaper(id: UUID(), created: Date(), width: pixels?.width ?? Int(carPlayImage.size.width),
                                                        height: pixels?.height ?? Int(carPlayImage.size.height),
@@ -64,9 +75,13 @@ extension WorkshopModel {
         }) { result in
             if let batches = result["batches"] as? [[SavedWallpaper]], result["ok"] as? Bool == true {
                 self.history.insert(contentsOf: batches.flatMap { $0 }, at: 0)
-                self.message = "已生成 \(batches.count * 2) 个文件，深色与浅色均已保存。"
-                for (photo, batch) in zip(photos, batches) {
-                    self.reportSaved(batch, source: photo.remoteSource ?? "photo", assetID: photo.remoteAssetID)
+                self.message = "已生成 \(batches.reduce(0) { $0 + $1.count }) 个文件，深色与浅色均已保存。"
+                if matchCarRoles, let photo = photos.first {
+                    self.reportSaved(batches.flatMap { $0 }, source: photo.remoteSource ?? "photo", assetID: photo.remoteAssetID)
+                } else {
+                    for (photo, batch) in zip(photos, batches) {
+                        self.reportSaved(batch, source: photo.remoteSource ?? "photo", assetID: photo.remoteAssetID)
+                    }
                 }
                 completion(batches)
             } else {

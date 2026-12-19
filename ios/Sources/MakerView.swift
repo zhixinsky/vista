@@ -9,6 +9,11 @@ struct ComposeWallpaperView: View {
         let photos: [MakerPhoto]
     }
 
+    private struct CarPlayOutput {
+        let photos: [MakerPhoto]
+        let entries: [SavedWallpaper]
+    }
+
     @EnvironmentObject var model: WorkshopModel
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -29,6 +34,7 @@ struct ComposeWallpaperView: View {
     @AppStorage("CarVistaSharedHistory") private var sharedHistory = ""
     @State private var cropOrientation = CropOrientationSession()
     @State private var applying = false
+    @State private var carPlayOutput: CarPlayOutput?
     @State private var carApplication: CarApplication?
     @State private var showingCarBinding = false
     @State private var lastCarApplication: CarApplication?
@@ -117,15 +123,7 @@ struct ComposeWallpaperView: View {
                                         ProgressView().allowsHitTesting(false)
                                             .accessibilityHidden(true)
                                     }
-                                    Button(role: .destructive) { removeCurrent() } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 12, weight: .medium))
-                                            .foregroundStyle(.white.opacity(0.7))
-                                            .frame(width: 32, height: 32)
-                                            .background(.black.opacity(0.18), in: Circle())
-                                            .frame(width: 44, height: 44)
-                                            .contentShape(Rectangle())
-                                    }
+                                    Button(role: .destructive) { removeCurrent() } label: { previewControlIcon("xmark") }
                                     .buttonStyle(.plain)
                                     .disabled(locked)
                                     .accessibilityLabel("移除当前照片")
@@ -147,13 +145,8 @@ struct ComposeWallpaperView: View {
                             .frame(maxWidth: .infinity, alignment: .trailing)
                             .accessibilityIdentifier("maker.output")
                     }
-                    if photo != nil {
-                        Text("CarPlay 使用当前选中的单图替换，车机壁纸可用单图或双图制作。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
                     if let photo {
+                        let carPlaySaved = carPlayOutput?.photos == carPhotos || (carPhotos.count == 1 && generated[photo.id] != nil)
                         let shared = generated[photo.id]?.contains { sharedHistory.split(separator: "|").contains(Substring($0.id.uuidString)) } ?? false
                         VStack(spacing: 6) {
                             HStack(spacing: 6) {
@@ -189,7 +182,7 @@ struct ComposeWallpaperView: View {
                                           systemImage: "car.side.fill")
                                 }
                                 .buttonStyle(WallpaperApplyButtonStyle(color: CanvasTheme.accent))
-                                .disabled(locked || (!model.supportsCarPlaySystem && generated[photo.id] != nil))
+                                .disabled(locked || (!model.supportsCarPlaySystem && carPlaySaved))
                                 Button {
                                     let selected = carPhotos
                                     guard !selected.isEmpty else { return }
@@ -203,7 +196,7 @@ struct ComposeWallpaperView: View {
                                 .buttonStyle(WallpaperApplyButtonStyle(color: .indigo)).disabled(locked)
                                 .accessibilityIdentifier("maker.applyCarWallpaper")
                             }
-                            if !model.supportsCarPlaySystem, generated[photo.id] != nil {
+                            if !model.supportsCarPlaySystem, carPlaySaved {
                                 Text("已保存到「我的壁纸」").font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -368,8 +361,10 @@ struct ComposeWallpaperView: View {
                 }.modifier(CropLandscapeLayout(session: cropOrientation)) }
             }
             .sheet(isPresented: $applying) {
-                if let photo, let entries = generated[photo.id] {
-                    CompatibleNavigation { ApplyWallpaperView(entries: entries, sourcePhotoLabel: photo.carRole?.title) }
+                if let output = carPlayOutput {
+                    CompatibleNavigation {
+                        ApplyWallpaperView(entries: output.entries, showsEachAppearance: output.photos.count == 2)
+                    }
                 }
             }
             .sheet(item: $carApplication) { application in
@@ -621,18 +616,27 @@ struct ComposeWallpaperView: View {
     }
 
     private func prepareCurrentWallpaper() {
-        guard let photo, !locked else { return }
-        if generated[photo.id] != nil {
+        let selected = carPhotos
+        guard let first = selected.first, !locked else { return }
+        if carPlayOutput?.photos == selected {
+            applying = model.supportsCarPlaySystem
+            return
+        }
+        if selected.count == 1, let entries = generated[first.id] {
+            carPlayOutput = CarPlayOutput(photos: selected, entries: entries)
             applying = model.supportsCarPlaySystem
             return
         }
         problem = nil
-        model.generatePhotos([photo], preset: .original, size: outputSize) { batches in
-            guard let entries = batches.first, !entries.isEmpty else {
+        let paired = selected.count == 2
+        model.generatePhotos(selected, preset: .original, size: .zero, matchCarRoles: paired) { batches in
+            let entries = batches.flatMap { $0 }
+            guard Set(entries.map(\.mode)) == ["浅色", "深色"] else {
                 problem = model.message
                 return
             }
-            generated[photo.id] = entries
+            if !paired { generated[first.id] = entries }
+            carPlayOutput = CarPlayOutput(photos: selected, entries: entries)
             applying = model.supportsCarPlaySystem
         }
     }
@@ -757,10 +761,10 @@ struct ComposeWallpaperView: View {
 
     private func previewControlIcon(_ icon: String) -> some View {
         Image(systemName: icon)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.white.opacity(0.7))
             .frame(width: 32, height: 32)
-            .background(.black.opacity(0.55), in: Circle())
+            .background(.black.opacity(0.18), in: Circle())
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
     }
