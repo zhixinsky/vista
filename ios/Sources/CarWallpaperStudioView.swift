@@ -3,22 +3,46 @@ import SwiftUI
 
 struct CarWallpaperGalleryPicker: View {
     let category: GalleryCategory
+    var allowsDual = true
     let use: ([GalleryPick]) -> Void
+    @State private var groups = GalleryCategory.savedSeriesGroups(GalleryCategory.carWallpapers.id)
+    @State private var selectedGroupID: String?
+    @State private var uploading = false
+    @State private var catalogRevision = 0
     @State private var dual = false
     @State private var picks: [Int: GalleryPick] = [:]
     @State private var slot = 0
+
+    private var visibleGroups: [SeriesGroup] { groups.filter { $0.hidden == 0 } }
+    private var selectedGroup: SeriesGroup? {
+        visibleGroups.first { $0.id == selectedGroupID } ?? visibleGroups.first
+    }
+    private var displayedCategory: GalleryCategory {
+        guard let group = selectedGroup else { return category }
+        return GalleryCategory(id: group.id, title: group.title, kind: "catalog", hidden: group.hidden)
+    }
 
     var body: some View {
         let activeSlot = slot
         let dualMode = dual
         VStack(spacing: 8) {
-            Picker("壁纸模式", selection: $dual) {
-                Text("单图").tag(false)
-                Text("浅色＋深色").tag(true)
+            GallerySeriesBar(groups: visibleGroups, selectedID: selectedGroup?.id, select: { selectedGroupID = $0 }) {
+                uploading = true
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            .onCompatibleChange(of: dual) { _, _ in picks = [:]; slot = 0 }
+            Divider()
+            if let author = selectedGroup?.author, !author.isEmpty {
+                Text("作者：\(author)").font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
+            }
+            if allowsDual {
+                Picker("壁纸模式", selection: $dual) {
+                    Text("单图").tag(false)
+                    Text("浅色＋深色").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                .onCompatibleChange(of: dual) { _, _ in picks = [:]; slot = 0 }
+            }
 
             if dual {
                 HStack {
@@ -36,7 +60,7 @@ struct CarWallpaperGalleryPicker: View {
                 }.padding(.horizontal)
             }
 
-            ServerWallpaperGalleryView(category: category, seriesGrid: true) { pick in
+            ServerWallpaperGalleryView(category: displayedCategory, seriesGrid: true, onRefresh: reloadGroups) { pick in
                 guard dualMode == dual else { return }
                 if dualMode {
                     picks[activeSlot] = pick
@@ -45,6 +69,22 @@ struct CarWallpaperGalleryPicker: View {
                     finish([pick])
                 }
             }
+            .id("\(displayedCategory.id)-\(catalogRevision)")
+        }
+        .task { await reloadGroups() }
+        .sheet(isPresented: $uploading, onDismiss: {
+            Task {
+                await reloadGroups()
+                catalogRevision += 1
+            }
+        }) {
+            UserSeriesView(creationParentID: GalleryCategory.carWallpapers.id)
+        }
+    }
+
+    private func reloadGroups() async {
+        if let items = await GalleryCategory.fetchSeriesGroups(GalleryCategory.carWallpapers.id), !Task.isCancelled {
+            groups = items
         }
     }
 

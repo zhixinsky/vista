@@ -52,8 +52,17 @@ struct GalleryCategory: Codable, Identifiable, Hashable {
     private struct Feed: Decodable { let items: [GalleryCategory] }
     private struct AssetFeed: Decodable { let items: [RemoteAsset] }
     static func assets(_ id: String) async throws -> [CatalogItem] {
-        let endpoint = id == carWallpapers.id ? "v1/car-wallpaper/gallery" : "v1/catalog/\(id)"
-        var request = URLRequest(url: ServiceGate.join(endpoint), timeoutInterval: 12)
+        let url: URL
+        if id == carWallpapers.id || id.hasPrefix("nas-") {
+            let base = ServiceGate.join("v1/car-wallpaper/gallery")
+            var components = URLComponents(url: base, resolvingAgainstBaseURL: false)
+            if id != carWallpapers.id { components?.queryItems = [URLQueryItem(name: "group", value: id)] }
+            guard let endpoint = components?.url else { throw URLError(.badURL) }
+            url = endpoint
+        } else {
+            url = ServiceGate.join("v1/catalog/\(id)")
+        }
+        var request = URLRequest(url: url, timeoutInterval: 12)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
@@ -89,7 +98,8 @@ struct GalleryCategory: Codable, Identifiable, Hashable {
 
     static func fetchSeriesGroups(_ parentID: String) async -> [SeriesGroup]? {
         guard ServiceGate.enabled else { return nil }
-        var request = URLRequest(url: ServiceGate.join("v1/gallery/categories/\(parentID)/groups"), timeoutInterval: 12)
+        let endpoint = parentID == carWallpapers.id ? "v1/car-wallpaper/gallery/groups" : "v1/gallery/categories/\(parentID)/groups"
+        var request = URLRequest(url: ServiceGate.join(endpoint), timeoutInterval: 12)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
@@ -112,7 +122,7 @@ struct GalleryCategory: Codable, Identifiable, Hashable {
     }
 
     static func seriesParents(in categories: [Self], includeHidden: Bool) -> [Self] {
-        categories.filter { $0.published != 0 && $0.kind == "series" && ($0.hidden == 0 || includeHidden) }
+        categories.filter { $0.id != carWallpapers.id && $0.published != 0 && $0.kind == "series" && ($0.hidden == 0 || includeHidden) }
     }
 
     static func savedSeriesHomeEntries(includeHidden: Bool) -> [SeriesHomeEntry] {
@@ -156,16 +166,19 @@ struct ServerWallpaperGalleryView: View {
     let category: GalleryCategory
     let seriesGrid: Bool
     let use: (GalleryPick) -> Void
+    let onRefresh: (() async -> Void)?
     @EnvironmentObject private var model: WorkshopModel
     @State private var items: [CatalogItem]
     @State private var loading = false
     @State private var importingID: String?
     @State private var problem: String?
 
-    init(category: GalleryCategory, seriesGrid: Bool = false, use: @escaping (GalleryPick) -> Void) {
+    init(category: GalleryCategory, seriesGrid: Bool = false, onRefresh: (() async -> Void)? = nil,
+         use: @escaping (GalleryPick) -> Void) {
         self.category = category
         self.seriesGrid = seriesGrid
         self.use = use
+        self.onRefresh = onRefresh
         _items = State(initialValue: GalleryCategory.savedAssets(category.id))
     }
 
@@ -190,7 +203,10 @@ struct ServerWallpaperGalleryView: View {
             }.padding(16).frame(maxWidth: 720).frame(maxWidth: .infinity)
         }
         .task(id: category.id) { await reload() }
-        .refreshable { await reload() }
+        .refreshable {
+            await onRefresh?()
+            await reload()
+        }
         if importingID != nil { WallpaperDownloadBanner() }
         }
     }
@@ -353,41 +369,8 @@ struct SeriesGalleryView: View {
     }
 
     private var seriesBar: some View {
-        HStack(spacing: 8) {
-            ScrollViewReader { reader in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(visibleGroups) { group in
-                            let isSelected = selected?.id == group.id
-                            Button { selectedID = group.id } label: {
-                                Text(group.title)
-                                    .font(.caption.weight(isSelected ? .semibold : .medium))
-                                    .foregroundStyle(isSelected ? Color.white : Color.primary)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 12)
-                                    .frame(minHeight: 32)
-                                    .background(isSelected ? Color.accentColor : Color(uiColor: .tertiarySystemFill), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
-                            .id(group.id)
-                        }
-                    }.padding(.leading, 12)
-                }
-                .onCompatibleChange(of: selectedID) { _, id in
-                    if let id { reader.scrollTo(id, anchor: .center) }
-                }
-            }
-            Button { showingUpload = true } label: {
-                Text("上传壁纸")
-                    .font(.caption.weight(.semibold))
-                    .fixedSize()
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: 44)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(Color.accentColor)
-            .padding(.trailing, 8)
+        GallerySeriesBar(groups: visibleGroups, selectedID: selected?.id, select: { selectedID = $0 }) {
+            showingUpload = true
         }
     }
 
@@ -408,6 +391,53 @@ struct SeriesGalleryView: View {
         guard let id = focusGroupID, visibleGroups.contains(where: { $0.id == id }) else { return }
         selectedID = id
         focusGroupID = nil
+    }
+}
+
+struct GallerySeriesBar: View {
+    let groups: [SeriesGroup]
+    let selectedID: String?
+    let select: (String) -> Void
+    let upload: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ScrollViewReader { reader in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(groups) { group in
+                            let isSelected = selectedID == group.id
+                            Button { select(group.id) } label: {
+                                Text(group.title)
+                                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                                    .foregroundStyle(isSelected ? Color.white : Color.primary)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 32)
+                                    .background(isSelected ? Color.accentColor : Color(uiColor: .tertiarySystemFill), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                            .id(group.id)
+                        }
+                    }.padding(.leading, 12)
+                }
+                .onCompatibleChange(of: selectedID) { _, id in
+                    if let id { reader.scrollTo(id, anchor: .center) }
+                }
+            }
+            Button(action: upload) {
+                Text("上传壁纸")
+                    .font(.caption.weight(.semibold))
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.accentColor)
+            .padding(.trailing, 8)
+            .accessibilityIdentifier("gallery.series.upload")
+        }
     }
 }
 

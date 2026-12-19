@@ -16,6 +16,7 @@ struct UploadedSeries: Decodable, Identifiable {
     let id: String
     let title: String
     let author: String
+    let parent_id: String?
     let published: Int
     let owner_published: Int?
     var ownerEnabled: Bool { (owner_published ?? 1) == 1 }
@@ -183,11 +184,13 @@ struct UserSeriesView: View {
     }
 
     private var seriesList: some View {
-        Section {
-            if series.isEmpty {
+        let visible = creationParentID == GalleryCategory.carWallpapers.id
+            ? series.filter { $0.parent_id == creationParentID } : series
+        return Section {
+            if visible.isEmpty {
                 Text("还没有创建系列").foregroundStyle(.secondary)
             }
-            ForEach(series) { item in
+            ForEach(visible) { item in
                 Button {
                     showDetails(item.id)
                 } label: {

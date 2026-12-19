@@ -114,11 +114,29 @@ struct ComposeWallpaperView: View {
                                 ForEach(Array(photos.enumerated()), id: \.element.id) { index, item in
                                     Button { current = index } label: {
                                         VStack(spacing: 4) {
-                                            MakerThumbnail(url: item.url).frame(width: 72, height: 48).clipped().clipShape(RoundedRectangle(cornerRadius: 9))
-                                            Text(item.carRole?.title ?? "第 \(index + 1) 张").font(.caption2)
-                                        }.padding(5).background(current == index ? CanvasTheme.accent.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                                            MakerThumbnail(url: item.url)
+                                                .frame(width: 72, height: 48)
+                                                .clipShape(RoundedRectangle(cornerRadius: 9))
+                                                .overlay(alignment: .topTrailing) {
+                                                    if current == index {
+                                                        Image(systemName: "checkmark.circle.fill")
+                                                            .font(.caption.weight(.semibold))
+                                                            .foregroundStyle(.white, CanvasTheme.accent)
+                                                            .padding(3)
+                                                    }
+                                                }
+                                                .allowsHitTesting(false)
+                                                .accessibilityHidden(true)
+                                            Text(item.carRole?.title ?? "第 \(index + 1) 张")
+                                                .font(.caption2)
+                                        }
+                                        .padding(5)
+                                        .background(current == index ? CanvasTheme.accent.opacity(0.15) : Color.clear,
+                                                    in: RoundedRectangle(cornerRadius: 12))
+                                        .contentShape(Rectangle())
                                     }.buttonStyle(.plain).disabled(locked)
                                         .accessibilityAddTraits(current == index ? .isSelected : [])
+                                        .accessibilityIdentifier("maker.thumbnail.\(index)")
                                 }
                             }
                         }
@@ -126,6 +144,7 @@ struct ComposeWallpaperView: View {
                     if let photo {
                         HStack {
                             Text(photo.sourceName ?? "当前照片").font(.subheadline.bold())
+                                .accessibilityIdentifier("maker.currentPhoto")
                             Spacer()
                             Text("输出 \(outputLabel)").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("maker.output")
                         }
@@ -169,17 +188,11 @@ struct ComposeWallpaperView: View {
                             }
                             HStack(spacing: 6) {
                                 Button { prepareCurrentWallpaper() } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "car.side.fill")
-                                        Text(model.supportsCarPlaySystem ? "应用到 CarPlay" : "生成并保存壁纸")
-                                            .lineLimit(1).minimumScaleFactor(0.7)
-                                    }
-                                    .font(.system(size: 15, weight: .medium))
-                                    .frame(maxWidth: .infinity, minHeight: 36)
-                                    .background(CanvasTheme.accent, in: Capsule())
-                                    .foregroundStyle(.white)
-                                    .opacity(locked ? 0.5 : 1)
-                                }.buttonStyle(.plain).disabled(locked || (!model.supportsCarPlaySystem && generated[photo.id] != nil))
+                                    Label(model.supportsCarPlaySystem ? "应用到 CarPlay" : "生成并保存壁纸",
+                                          systemImage: "car.side.fill")
+                                }
+                                .buttonStyle(WallpaperApplyButtonStyle(color: CanvasTheme.accent))
+                                .disabled(locked || (!model.supportsCarPlaySystem && generated[photo.id] != nil))
                                 Button {
                                     let selected = carPhotos
                                     guard !selected.isEmpty else { return }
@@ -189,11 +202,8 @@ struct ComposeWallpaperView: View {
                                     carApplication = application
                                 } label: {
                                     Label("应用车机壁纸", systemImage: "car")
-                                        .font(.system(size: 15, weight: .medium))
-                                        .lineLimit(1).minimumScaleFactor(0.7)
-                                        .frame(maxWidth: .infinity, minHeight: 36)
                                 }
-                                .buttonStyle(.bordered).disabled(locked)
+                                .buttonStyle(WallpaperApplyButtonStyle(color: .indigo)).disabled(locked)
                                 .accessibilityIdentifier("maker.applyCarWallpaper")
                             }
                             if !model.supportsCarPlaySystem, generated[photo.id] != nil {
@@ -353,7 +363,8 @@ struct ComposeWallpaperView: View {
             }
             .sheet(isPresented: $selectingDarkWallpaper) {
                 CompatibleNavigation {
-                    ServerWallpaperGalleryView(category: .carWallpapers, seriesGrid: true) { pick in
+                    CarWallpaperGalleryPicker(category: .carWallpapers, allowsDual: false) { picks in
+                        guard let pick = picks.first else { return }
                         selectingDarkWallpaper = false
                         Task { await addDarkWallpaper(pick) }
                     }
@@ -620,7 +631,20 @@ struct ComposeWallpaperView: View {
         guard !initialized else { return }; initialized = true
         photos = MakerDraft.load()
         #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("-MakerUITestFixture"), let data = UIImage(named: "BrandMark")?.pngData(),
+        if ProcessInfo.processInfo.arguments.contains("-MakerDualWallpaperUITestFixture") {
+            let size = CGSize(width: 640, height: 100)
+            let colors: [UIColor] = [.systemOrange, .systemIndigo]
+            let photos = colors.map { color in
+                let image = UIGraphicsImageRenderer(size: size).image { context in
+                    color.setFill()
+                    context.fill(CGRect(origin: .zero, size: size))
+                }
+                return image.pngData().map { GalleryPick(data: $0, source: "car_wallpapers") }
+            }.compactMap { $0 }
+            if let fixtures = try? MakerDraft.importCarPhotos(photos, group: UUID(), roles: [.light, .dark]) {
+                self.photos = fixtures
+            }
+        } else if ProcessInfo.processInfo.arguments.contains("-MakerUITestFixture"), let data = UIImage(named: "BrandMark")?.pngData(),
            let fixture = try? MakerDraft.importPhoto(data: data) {
             photos = [fixture]
         }
@@ -685,6 +709,23 @@ struct ComposeWallpaperView: View {
             previewPhotoID = photo.id
             previewing = false
         } catch { if !Task.isCancelled { preview = nil; previewing = false; problem = "预览失败：\(error.localizedDescription)" } }
+    }
+}
+
+private struct WallpaperApplyButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    let color: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 15, weight: .medium))
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity)
+            .frame(height: 36)
+            .foregroundStyle(.white)
+            .background(color, in: Capsule())
+            .contentShape(Capsule())
+            .opacity(!isEnabled ? 0.5 : configuration.isPressed ? 0.8 : 1)
     }
 }
 
