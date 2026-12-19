@@ -29,6 +29,7 @@ struct ComposeWallpaperView: View {
     @State private var cropOrientation = CropOrientationSession()
     @State private var applying = false
     @State private var carApplication: CarApplication?
+    @State private var showingCarBinding = false
     @State private var lastCarApplication: CarApplication?
     @State private var selectingDarkWallpaper = false
     @State private var sharedTop = Array(SharedWallpaper.saved.prefix(10))
@@ -52,6 +53,9 @@ struct ComposeWallpaperView: View {
     private var photo: MakerPhoto? { photos.indices.contains(current) ? photos[current] : nil }
     private var carPhotos: [MakerPhoto] {
         photo?.carSyncPhotos(in: photos) ?? []
+    }
+    private var canAddCarPhoto: Bool {
+        photo?.carGroup != nil && carPhotos.count == 1 && photos.count < MakerDraft.maximumPhotos
     }
     private var outputSize: CGSize {
         if let crop = photo?.adjustment.pixelCrop { return crop.rect.size }
@@ -102,13 +106,34 @@ struct ComposeWallpaperView: View {
                             }
                         }
                         .overlay(alignment: .topTrailing) {
-                            if previewing && preview != nil { ProgressView().padding(12).background(.regularMaterial, in: Capsule()).allowsHitTesting(false) }
+                            if photo != nil {
+                                HStack(spacing: 6) {
+                                    if previewing {
+                                        ProgressView().allowsHitTesting(false)
+                                            .accessibilityHidden(true)
+                                    }
+                                    Button(role: .destructive) { removeCurrent() } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(.primary)
+                                            .frame(width: 36, height: 36)
+                                            .background(.regularMaterial, in: Circle())
+                                            .frame(width: 44, height: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(locked)
+                                    .accessibilityLabel("移除当前照片")
+                                    .accessibilityIdentifier("maker.remove")
+                                }
+                                .padding(6)
+                            }
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 18))
-                        .accessibilityElement(children: .ignore)
+                        .accessibilityElement(children: .contain)
                         .accessibilityLabel("当前壁纸预览")
                         .accessibilityIdentifier("maker.preview")
-                    if photos.count > 1 {
+                    if photos.count > 1 || canAddCarPhoto {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
                                 ForEach(Array(photos.enumerated()), id: \.element.id) { index, item in
@@ -138,6 +163,20 @@ struct ComposeWallpaperView: View {
                                         .accessibilityAddTraits(current == index ? .isSelected : [])
                                         .accessibilityIdentifier("maker.thumbnail.\(index)")
                                 }
+                                if canAddCarPhoto {
+                                    Button { selectingDarkWallpaper = true } label: {
+                                        Image(systemName: "plus")
+                                            .font(.system(size: 20, weight: .medium))
+                                            .foregroundStyle(CanvasTheme.accent)
+                                            .frame(width: 72, height: 48)
+                                            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9))
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(locked)
+                                    .accessibilityLabel("添加一张壁纸")
+                                    .accessibilityIdentifier("maker.addCarPhoto")
+                                }
                             }
                         }
                     }
@@ -152,10 +191,6 @@ struct ComposeWallpaperView: View {
                     if let photo {
                         let shared = generated[photo.id]?.contains { sharedHistory.split(separator: "|").contains(Substring($0.id.uuidString)) } ?? false
                         VStack(spacing: 6) {
-                            if photo.carGroup != nil && carPhotos.count == 1 && photos.count < MakerDraft.maximumPhotos {
-                                Button("添加深色壁纸") { selectingDarkWallpaper = true }
-                                    .buttonStyle(.bordered).disabled(locked)
-                            }
                             HStack(spacing: 6) {
                                 CompatiblePhotoPicker(selection: $selection) {
                                     Text("更换壁纸").font(.system(size: 15, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity)
@@ -182,9 +217,6 @@ struct ComposeWallpaperView: View {
                                         .accessibilityHint("保存调整后的照片到相册")
                                         .fixedSize(horizontal: true, vertical: false)
                                 }
-                                Button(role: .destructive) { removeCurrent() } label: { Image(systemName: "trash") }
-                                    .buttonStyle(.bordered).disabled(locked).accessibilityLabel("移除当前照片")
-                                    .fixedSize(horizontal: true, vertical: false)
                             }
                             HStack(spacing: 6) {
                                 Button { prepareCurrentWallpaper() } label: {
@@ -324,7 +356,22 @@ struct ComposeWallpaperView: View {
                 CarPlayStatusCard()
             }.padding(20).frame(maxWidth: 680).frame(maxWidth: .infinity)
         }.background(Color(uiColor: .systemGroupedBackground)).tint(CanvasTheme.accent)
-            .navigationTitle("壁纸").navigationBarTitleDisplayMode(.inline).compatibleNavigationBarVisible()
+            .navigationTitle("").navigationBarTitleDisplayMode(.inline).compatibleNavigationBarVisible()
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { showingCarBinding = true } label: {
+                        Label("绑定车机", systemImage: "link")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(CanvasTheme.accent)
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("maker.bindCar")
+                }
+            }
             .onAppear {
                 initialize()
                 if canLoadHome { model.refreshHomeCarPlayStatus() }
@@ -361,6 +408,7 @@ struct ComposeWallpaperView: View {
             .sheet(item: $carApplication) { application in
                 CarWallpaperApplySheet(photos: application.photos, workID: application.id)
             }
+            .sheet(isPresented: $showingCarBinding) { CarWallpaperBindingSheet() }
             .sheet(isPresented: $selectingDarkWallpaper) {
                 CompatibleNavigation {
                     CarWallpaperGalleryPicker(category: .carWallpapers, allowsDual: false) { picks in
@@ -368,7 +416,7 @@ struct ComposeWallpaperView: View {
                         selectingDarkWallpaper = false
                         Task { await addDarkWallpaper(pick) }
                     }
-                    .navigationTitle("选择深色壁纸")
+                    .navigationTitle("添加壁纸")
                     .toolbar { Button("取消") { selectingDarkWallpaper = false } }
                 }
             }

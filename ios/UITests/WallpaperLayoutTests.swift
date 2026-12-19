@@ -3,6 +3,17 @@ import XCTest
 final class WallpaperLayoutTests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
+    func testWallpaperToolbarCanBindWithoutSelectingPhoto() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-CCGuideSeen", "YES", "-CarVistaOfflineCatalog"]
+        app.launch()
+        let binding = app.buttons["maker.bindCar"]
+        XCTAssertTrue(binding.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.navigationBars["壁纸"].exists)
+        binding.tap()
+        XCTAssertTrue(app.navigationBars["绑定车机"].waitForExistence(timeout: 5))
+    }
+
     func testWideThumbnailsCanSelectBothCarWallpaperPhotos() {
         let app = XCUIApplication()
         app.launchArguments = ["-CCGuideSeen", "YES", "-MakerDualWallpaperUITestFixture", "-CarVistaOfflineCatalog"]

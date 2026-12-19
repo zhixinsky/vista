@@ -95,6 +95,71 @@ struct CarWallpaperGalleryPicker: View {
     }
 }
 
+private struct CarWallpaperBindingFields: View {
+    @Binding var code: String
+    let title: String
+    let bind: (String) -> Void
+
+    private var normalizedCode: String {
+        code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
+
+    var body: some View {
+        Section {
+            Text("在车机 CarVista 的「我的壁纸」打开「绑定手机」，输入显示的绑定码。")
+            TextField("8 位绑定码", text: $code)
+                .textInputAutocapitalization(.characters).autocorrectionDisabled()
+            Button(title) { bind(normalizedCode) }
+                .disabled(normalizedCode.count != 8)
+        }
+    }
+}
+
+struct CarWallpaperBindingSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("CarWallpaperBoundCar") private var carID = ""
+    @State private var code = ""
+    @State private var rebinding = false
+    @State private var busy = false
+    @State private var problem: String?
+
+    var body: some View {
+        CompatibleNavigation {
+            Form {
+                if UUID(uuidString: carID) == nil || rebinding {
+                    CarWallpaperBindingFields(code: $code, title: "绑定车机", bind: bind)
+                } else {
+                    Section {
+                        Label("已绑定车机", systemImage: "checkmark.circle")
+                        Button("重新绑定车机") { rebinding = true }
+                    }
+                }
+                if busy { ProgressView("正在绑定…") }
+                if let problem { Text(problem).foregroundStyle(.secondary) }
+            }
+            .disabled(busy)
+            .navigationTitle("绑定车机").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { dismiss() }.disabled(busy) }
+            .interactiveDismissDisabled(busy)
+        }
+    }
+
+    private func bind(_ code: String) {
+        busy = true
+        problem = nil
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                carID = try await ServiceClient.shared.bindWallpaperCar(code: code)
+                self.code = ""
+                rebinding = false
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
+}
+
 struct CarWallpaperApplySheet: View {
     let photos: [MakerPhoto]
     let workID: UUID
@@ -110,18 +175,11 @@ struct CarWallpaperApplySheet: View {
         CompatibleNavigation {
             Form {
                 if UUID(uuidString: carID) == nil || rebinding {
-                    Section {
-                        Text("在车机 CarVista 的「我的壁纸」打开「绑定手机」，输入显示的绑定码。")
-                        TextField("8 位绑定码", text: $code)
-                            .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                        Button("绑定并同步") {
-                            run {
-                                let id = try await ServiceClient.shared.bindWallpaperCar(
-                                    code: code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased())
-                                carID = id
-                                rebinding = false
-                                try await publish()
-                            }
+                    CarWallpaperBindingFields(code: $code, title: "绑定并同步") { code in
+                        run {
+                            carID = try await ServiceClient.shared.bindWallpaperCar(code: code)
+                            rebinding = false
+                            try await publish()
                         }
                     }
                 } else if let state {
