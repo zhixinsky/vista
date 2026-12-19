@@ -98,9 +98,8 @@ struct CarWallpaperGalleryPicker: View {
 private struct CarWallpaperBindingFields: View {
     let bind: (String) -> Void
     @State private var code = ""
-    @State private var scanning = false
+    @State private var scanning = true
     @State private var showManual = false
-    @State private var scannedCode: String?
     @State private var scanProblem: String?
 
     private var normalizedCode: String {
@@ -110,57 +109,77 @@ private struct CarWallpaperBindingFields: View {
     var body: some View {
         Section {
             Text("在车机 CarVista 的「我的壁纸」打开「绑定手机」，扫描车机显示的绑定二维码。")
-            Button { scanning = true } label: { Label("扫码绑定", systemImage: "qrcode.viewfinder") }
-                .accessibilityIdentifier("carWallpaper.scanBinding")
+            if scanning {
+                CarWallpaperBindingScanner(completion: scan)
+                    .frame(height: 220)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 16)
+                            .strokeBorder(.white.opacity(0.85), lineWidth: 2)
+                            .frame(width: 154, height: 154)
+                            .allowsHitTesting(false)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .accessibilityLabel("车机绑定二维码相机")
+                    .accessibilityIdentifier("carWallpaper.bindingCamera")
+            } else {
+                Button {
+                    scanProblem = nil
+                    scanning = true
+                } label: { Label("重新扫码", systemImage: "qrcode.viewfinder") }
+            }
+            if let scanProblem { Text(scanProblem).foregroundStyle(.secondary) }
             DisclosureGroup("手动输入绑定码", isExpanded: $showManual) {
                 TextField("8 位绑定码", text: $code)
                     .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                Button("确认绑定") { bind(normalizedCode) }
+                Button("确认绑定") { submit(normalizedCode) }
                     .disabled(normalizedCode.count != 8)
             }
-            if let scanProblem { Text(scanProblem).foregroundStyle(.secondary) }
         }
-        .sheet(isPresented: $scanning, onDismiss: {
-            guard let scannedCode else { return }
-            self.scannedCode = nil
-            bind(scannedCode)
-        }) {
-            CompatibleNavigation {
-                CarWallpaperBindingScanner { value in
-                    if let value {
-                        scannedCode = CarWallpaperBindingQR.code(from: value)
-                        scanProblem = scannedCode == nil ? "请扫描车机「绑定手机」的二维码。" : nil
-                        if let scannedCode { code = scannedCode }
-                    } else {
-                        scanProblem = "相机暂不可用。请检查相机权限，或手动输入绑定码。"
-                        showManual = true
-                    }
-                    scanning = false
-                }
-                .navigationTitle("扫描车机二维码").navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("取消") { scanning = false } }
-            }
+    }
+
+    private func scan(_ value: String?) {
+        guard scanning else { return }
+        guard let value else {
+            scanning = false
+            scanProblem = "相机暂不可用。请检查相机权限，或手动输入绑定码。"
+            showManual = true
+            return
         }
+        guard let match = CarWallpaperBindingQR.code(from: value) else {
+            scanning = false
+            scanProblem = "请扫描车机「绑定手机」的二维码。"
+            return
+        }
+        code = match
+        submit(match)
+    }
+
+    private func submit(_ code: String) {
+        scanning = false
+        scanProblem = nil
+        bind(code)
     }
 }
 
 struct CarWallpaperBindingSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("CarWallpaperBoundCar") private var carID = ""
-    @State private var rebinding = false
+    @State private var bindingComplete = false
     @State private var busy = false
     @State private var problem: String?
 
     var body: some View {
         CompatibleNavigation {
             Form {
-                if UUID(uuidString: carID) == nil || rebinding {
-                    CarWallpaperBindingFields(bind: bind)
-                } else {
+                if bindingComplete {
                     Section {
                         Label("已绑定车机", systemImage: "checkmark.circle")
-                        Button("重新绑定车机") { rebinding = true }
                     }
+                } else {
+                    if UUID(uuidString: carID) != nil {
+                        Text("当前已绑定车机，扫描新二维码可重新绑定。").foregroundStyle(.secondary)
+                    }
+                    CarWallpaperBindingFields(bind: bind)
                 }
                 if busy { ProgressView("正在绑定…") }
                 if let problem { Text(problem).foregroundStyle(.secondary) }
@@ -173,13 +192,14 @@ struct CarWallpaperBindingSheet: View {
     }
 
     private func bind(_ code: String) {
+        guard !busy else { return }
         busy = true
         problem = nil
         Task { @MainActor in
             defer { busy = false }
             do {
                 carID = try await ServiceClient.shared.bindWallpaperCar(code: code)
-                rebinding = false
+                bindingComplete = true
             } catch {
                 problem = error.localizedDescription
             }

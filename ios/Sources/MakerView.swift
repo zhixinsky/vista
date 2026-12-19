@@ -360,15 +360,16 @@ struct ComposeWallpaperView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { showingCarBinding = true } label: {
-                        Label("绑定车机", systemImage: "link")
-                            .font(.subheadline.weight(.semibold))
+                        Image(systemName: "qrcode.viewfinder")
+                            .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(CanvasTheme.accent)
-                            .padding(.horizontal, 12)
-                            .frame(height: 32)
-                            .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-                            .contentShape(Capsule())
+                            .frame(width: 32, height: 32)
+                            .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("扫码绑定车机")
                     .accessibilityIdentifier("maker.bindCar")
                 }
             }

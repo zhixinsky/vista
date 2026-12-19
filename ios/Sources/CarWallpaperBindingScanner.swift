@@ -20,6 +20,7 @@ struct CarWallpaperBindingScanner: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> Host { Host(completion: completion) }
     func updateUIViewController(_ host: Host, context: Context) {}
+    static func dismantleUIViewController(_ host: Host, coordinator: ()) { host.stopCamera() }
 
     final class Host: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
         private let session = AVCaptureSession()
@@ -46,6 +47,13 @@ struct CarWallpaperBindingScanner: UIViewControllerRepresentable {
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
             preview.frame = view.bounds
+            guard let connection = preview.connection, connection.isVideoOrientationSupported else { return }
+            switch view.window?.windowScene?.interfaceOrientation ?? .portrait {
+            case .landscapeLeft: connection.videoOrientation = .landscapeLeft
+            case .landscapeRight: connection.videoOrientation = .landscapeRight
+            case .portraitUpsideDown: connection.videoOrientation = .portraitUpsideDown
+            default: connection.videoOrientation = .portrait
+            }
         }
 
         override func viewDidAppear(_ animated: Bool) {
@@ -62,6 +70,10 @@ struct CarWallpaperBindingScanner: UIViewControllerRepresentable {
 
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
+            stopCamera()
+        }
+
+        func stopCamera() {
             visible = false
             queue.async { [session] in if session.isRunning { session.stopRunning() } }
         }
@@ -72,6 +84,7 @@ struct CarWallpaperBindingScanner: UIViewControllerRepresentable {
                 if !self.configured { self.configured = self.configure() }
                 if self.configured {
                     if !self.session.isRunning { self.session.startRunning() }
+                    DispatchQueue.main.async { self.view.setNeedsLayout() }
                 } else {
                     DispatchQueue.main.async { self.finish(nil) }
                 }
