@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSCameraUsageDescription</key>
-	<string>扫描车机配对二维码，将选中的壁纸发送到车机。</string>
+	<string>扫描车机二维码以绑定车机或传送壁纸。</string>
 	<key>CarVistaBackendAPIVersion</key>
 	<string>2</string>
 	<key>CarVistaUpdateBundleID</key>

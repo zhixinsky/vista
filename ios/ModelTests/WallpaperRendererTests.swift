@@ -3,6 +3,13 @@ import UIKit
 @testable import CarVista
 
 final class WallpaperRendererTests: XCTestCase {
+    func testCarBindingQRRejectsTransferLinksAndAmbiguousCodes() {
+        XCTAssertEqual(CarWallpaperBindingQR.code(from: "carvista://bind-car?code=ABCD2345"), "ABCD2345")
+        XCTAssertNil(CarWallpaperBindingQR.code(from: "https://carplayv2.dokor.cn/car-wallpaper/upload#code=ABCD2345"))
+        XCTAssertNil(CarWallpaperBindingQR.code(from: "carvista://bind-car?code=ABCD2345&code=XYZW9876"))
+        XCTAssertNil(CarWallpaperBindingQR.code(from: "carvista://bind-car?code=ABCD0123"))
+    }
+
     func testCarWallpaperPairKeepsRolesAndIndividualEdits() throws {
         let group = UUID()
         var light = MakerPhoto(id: UUID())

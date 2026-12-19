@@ -96,9 +96,12 @@ struct CarWallpaperGalleryPicker: View {
 }
 
 private struct CarWallpaperBindingFields: View {
-    @Binding var code: String
-    let title: String
     let bind: (String) -> Void
+    @State private var code = ""
+    @State private var scanning = false
+    @State private var showManual = false
+    @State private var scannedCode: String?
+    @State private var scanProblem: String?
 
     private var normalizedCode: String {
         code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -106,11 +109,37 @@ private struct CarWallpaperBindingFields: View {
 
     var body: some View {
         Section {
-            Text("在车机 CarVista 的「我的壁纸」打开「绑定手机」，输入显示的绑定码。")
-            TextField("8 位绑定码", text: $code)
-                .textInputAutocapitalization(.characters).autocorrectionDisabled()
-            Button(title) { bind(normalizedCode) }
-                .disabled(normalizedCode.count != 8)
+            Text("在车机 CarVista 的「我的壁纸」打开「绑定手机」，扫描车机显示的绑定二维码。")
+            Button { scanning = true } label: { Label("扫码绑定", systemImage: "qrcode.viewfinder") }
+                .accessibilityIdentifier("carWallpaper.scanBinding")
+            DisclosureGroup("手动输入绑定码", isExpanded: $showManual) {
+                TextField("8 位绑定码", text: $code)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                Button("确认绑定") { bind(normalizedCode) }
+                    .disabled(normalizedCode.count != 8)
+            }
+            if let scanProblem { Text(scanProblem).foregroundStyle(.secondary) }
+        }
+        .sheet(isPresented: $scanning, onDismiss: {
+            guard let scannedCode else { return }
+            self.scannedCode = nil
+            bind(scannedCode)
+        }) {
+            CompatibleNavigation {
+                CarWallpaperBindingScanner { value in
+                    if let value {
+                        scannedCode = CarWallpaperBindingQR.code(from: value)
+                        scanProblem = scannedCode == nil ? "请扫描车机「绑定手机」的二维码。" : nil
+                        if let scannedCode { code = scannedCode }
+                    } else {
+                        scanProblem = "相机暂不可用。请检查相机权限，或手动输入绑定码。"
+                        showManual = true
+                    }
+                    scanning = false
+                }
+                .navigationTitle("扫描车机二维码").navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("取消") { scanning = false } }
+            }
         }
     }
 }
@@ -118,7 +147,6 @@ private struct CarWallpaperBindingFields: View {
 struct CarWallpaperBindingSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("CarWallpaperBoundCar") private var carID = ""
-    @State private var code = ""
     @State private var rebinding = false
     @State private var busy = false
     @State private var problem: String?
@@ -127,7 +155,7 @@ struct CarWallpaperBindingSheet: View {
         CompatibleNavigation {
             Form {
                 if UUID(uuidString: carID) == nil || rebinding {
-                    CarWallpaperBindingFields(code: $code, title: "绑定车机", bind: bind)
+                    CarWallpaperBindingFields(bind: bind)
                 } else {
                     Section {
                         Label("已绑定车机", systemImage: "checkmark.circle")
@@ -151,7 +179,6 @@ struct CarWallpaperBindingSheet: View {
             defer { busy = false }
             do {
                 carID = try await ServiceClient.shared.bindWallpaperCar(code: code)
-                self.code = ""
                 rebinding = false
             } catch {
                 problem = error.localizedDescription
@@ -165,7 +192,6 @@ struct CarWallpaperApplySheet: View {
     let workID: UUID
     @Environment(\.dismiss) private var dismiss
     @AppStorage("CarWallpaperBoundCar") private var carID = ""
-    @State private var code = ""
     @State private var rebinding = false
     @State private var busy = false
     @State private var state: String?
@@ -175,7 +201,7 @@ struct CarWallpaperApplySheet: View {
         CompatibleNavigation {
             Form {
                 if UUID(uuidString: carID) == nil || rebinding {
-                    CarWallpaperBindingFields(code: $code, title: "绑定并同步") { code in
+                    CarWallpaperBindingFields { code in
                         run {
                             carID = try await ServiceClient.shared.bindWallpaperCar(code: code)
                             rebinding = false

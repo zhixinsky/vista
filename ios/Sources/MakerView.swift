@@ -114,10 +114,10 @@ struct ComposeWallpaperView: View {
                                     }
                                     Button(role: .destructive) { removeCurrent() } label: {
                                         Image(systemName: "xmark")
-                                            .font(.system(size: 14, weight: .semibold))
-                                            .foregroundStyle(.primary)
-                                            .frame(width: 36, height: 36)
-                                            .background(.regularMaterial, in: Circle())
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(.white.opacity(0.7))
+                                            .frame(width: 32, height: 32)
+                                            .background(.black.opacity(0.18), in: Circle())
                                             .frame(width: 44, height: 44)
                                             .contentShape(Rectangle())
                                     }

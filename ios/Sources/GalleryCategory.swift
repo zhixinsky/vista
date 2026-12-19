@@ -231,6 +231,7 @@ struct ServerWallpaperGalleryView: View {
                     .frame(maxWidth: .infinity)
                     .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .allowsHitTesting(false)
                     .overlay {
                         if importingID == item.id { WallpaperDownloadCover(compact: true) }
                     }
@@ -245,6 +246,7 @@ struct ServerWallpaperGalleryView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(importingID != nil || model.busy)
     }

@@ -57,6 +57,7 @@ struct WallpaperGridPreview: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 12))
+            .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 }
