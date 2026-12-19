@@ -251,14 +251,43 @@ private struct SharedWallpaperPreview: View {
     @State private var draft = ""
     @State private var draftID = UUID()
     @State private var commentNote = ""
+    @State private var liked: Bool
+    @State private var likes: Int
+    @State private var liking = false
+    @State private var likeNote = ""
     private var bodyText: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    init(item: SharedWallpaper, use: @escaping (GalleryPick) -> Void) {
+        self.item = item
+        self.use = use
+        _liked = State(initialValue: item.liked)
+        _likes = State(initialValue: item.likes)
+    }
 
     var body: some View {
         CompatibleNavigation {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     RemoteWallpaperPreview(url: item.previewURL)
-                    Text(item.title).font(.headline)
+                    HStack(alignment: .center, spacing: 8) {
+                        Text(item.title).font(.headline).lineLimit(1)
+                        Button { Task { await toggleLike() } } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: liked ? "heart.fill" : "heart")
+                                Text("\(likes)")
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(liked ? Color.red : Color.secondary)
+                            .frame(minWidth: 44, minHeight: 36)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(liking)
+                        .accessibilityLabel(liked ? "取消点赞，目前 \(likes) 个赞" : "点赞，目前 \(likes) 个赞")
+                        .accessibilityIdentifier("share.preview.like")
+                        Spacer(minLength: 0)
+                    }
+                    if !likeNote.isEmpty { Text(likeNote).font(.footnote).foregroundStyle(.red) }
                     Text("作者：" + ((item.author?.isEmpty == false ? item.author : nil) ?? "车友"))
                         .font(.subheadline).foregroundStyle(.secondary)
                     if !item.intro.isEmpty { Text(item.intro).font(.subheadline).textSelection(.enabled) }
@@ -286,7 +315,8 @@ private struct SharedWallpaperPreview: View {
                         Text(commentNote).font(.footnote).foregroundStyle(.secondary)
                         Button("重新加载评论") { Task { await loadComments(reset: true) } }.disabled(commentsLoading || sending)
                     }
-                    CompatibleMultilineField("写下你的评论…", text: $draft, lines: 2...4).padding(12)
+                    CompatibleMultilineField("写下你的评论…", text: $draft, lines: 1...2)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
                         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                         .disabled(sending)
                     HStack {
@@ -304,6 +334,19 @@ private struct SharedWallpaperPreview: View {
             .onCompatibleChange(of: draft) { _, _ in draftID = UUID() }
         }
     }
+    private func toggleLike() async {
+        guard !liking else { return }
+        liking = true
+        likeNote = ""
+        defer { liking = false }
+        guard let result = await ServiceClient.shared.toggleLike(item.id) else {
+            likeNote = "点赞未成功，请稍后重试。"
+            return
+        }
+        likes = result.likes
+        liked = result.liked
+    }
+
     private func selectWallpaper() async {
         await load()
         guard let imageData else { return }

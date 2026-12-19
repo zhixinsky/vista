@@ -199,18 +199,24 @@ struct CarPlaySelfCheckView: View {
                                     ProgressView().controlSize(.small).tint(.white)
                                 }
                                 Text(model.selfChecking ? "正在检测" : "重新检测")
-                                    .font(.subheadline.weight(.semibold))
                             }
+                            .frame(maxWidth: .infinity, minHeight: 20)
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(cyan)
                         .disabled(model.busy || savingReport)
                         .allowsHitTesting(!model.selfChecking)
-                        Button(savingReport ? "正在保存…" : "保存图片") { saveReport() }
-                            .buttonStyle(.bordered)
-                            .disabled(model.selfChecking || savingReport)
-                            .accessibilityLabel("保存自检图片到相册")
-                    }.padding().frame(maxWidth: .infinity).background(.ultraThinMaterial)
+                        Button { saveReport() } label: {
+                            Text(savingReport ? "正在保存…" : "保存图片")
+                                .frame(maxWidth: .infinity, minHeight: 20)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(model.selfChecking || savingReport)
+                        .accessibilityLabel("保存自检图片到相册")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .controlSize(.regular)
+                    .padding().frame(maxWidth: .infinity).background(.ultraThinMaterial)
                 }
             }
             .task { if supported { start() } }

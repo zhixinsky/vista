@@ -737,7 +737,7 @@ struct ComposeWallpaperView: View {
                         .accessibilityIdentifier(light ? "maker.wallpaper.light" : "maker.wallpaper.dark")
                     }
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 3)
                 .background {
                     Capsule().fill(.black.opacity(0.55)).frame(height: 38)
                 }
