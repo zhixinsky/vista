@@ -5,7 +5,7 @@ struct WallpaperAdjustmentView: View {
     private static let imageCenter = CGPoint(x: 0.5, y: 0.5)
 
     private enum Ratio: String, CaseIterable {
-        case free = "自由裁剪", custom = "自定义尺寸", standard = "标准 4:3", wide = "宽屏 16:9", ultrawide = "别克大联屏", buick = "车机全图裁剪", carWallpaper = "车机壁纸 6008 × 934"
+        case free = "自由裁剪", custom = "自定义尺寸", standard = "标准 4:3", wide = "宽屏 16:9", ultrawide = "别克大联屏", buick = "别克 CarPlay 尺寸", carWallpaper = "别克车机全尺寸"
 
         var allowsCornerResize: Bool { self != .free && self != .buick && self != .custom }
 
@@ -235,7 +235,7 @@ struct WallpaperAdjustmentView: View {
                         .accessibilityHidden(true)
                     VStack(spacing: 12) {
                         Text("原图尺寸不符").font(.headline)
-                        Text("车机全图裁剪仅适用于 6008 × 934 像素的原图。当前原图为 \(Int(pixels.width)) × \(Int(pixels.height)) 像素，请使用自由裁剪。")
+                        Text("「别克 CarPlay 尺寸」仅适用于 6008 × 934 像素的原图。当前原图为 \(Int(pixels.width)) × \(Int(pixels.height)) 像素，请使用自由裁剪。")
                             .font(.subheadline).multilineTextAlignment(.center)
                         Button("知道了") { showsBuickSizeWarning = false }
                             .buttonStyle(.borderedProminent)
