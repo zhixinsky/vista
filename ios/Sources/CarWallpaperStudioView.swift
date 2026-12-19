@@ -5,17 +5,15 @@ struct CarWallpaperGalleryPicker: View {
     var allowsDual = true
     let use: ([GalleryPick]) -> Void
 
-    private enum SectionChoice: String, CaseIterable, Identifiable {
-        case buick, cadillac, other
-        var id: Self { self }
-        var title: String {
-            switch self {
-            case .buick: return "别克"
-            case .cadillac: return "凯迪拉克"
-            case .other: return "其他系列"
-            }
-        }
+    private struct SectionChoice: Decodable, Hashable, Identifiable {
+        let id: String
+        let title: String
+        let cadillac: Bool?
+
+        static let other = Self(id: "other", title: "其他系列", cadillac: nil)
     }
+
+    private struct SectionFeed: Decodable { let items: [SectionChoice] }
 
     private struct Pair: Decodable, Identifiable {
         let id: String
@@ -32,8 +30,10 @@ struct CarWallpaperGalleryPicker: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var section = SectionChoice.buick
-    @State private var catalog: [SectionChoice: [Pair]] = [:]
+    @State private var sections: [SectionChoice] = []
+    @State private var selectedSectionID: String?
+    @State private var sectionProblem: String?
+    @State private var catalog: [String: [Pair]] = [:]
     @State private var groups = GalleryCategory.savedSeriesGroups(GalleryCategory.carWallpapers.id)
     @State private var selectedGroupID: String?
     @State private var uploading = false
@@ -42,6 +42,10 @@ struct CarWallpaperGalleryPicker: View {
     @State private var pendingPair: Pair?
     @State private var download: Import?
     @State private var problem: String?
+
+    private var section: SectionChoice {
+        sections.first { $0.id == selectedSectionID } ?? .other
+    }
 
     private var legacyGroups: [SeriesGroup] {
         groups.filter { $0.hidden == 0 }
@@ -53,10 +57,30 @@ struct CarWallpaperGalleryPicker: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack {
-                Picker("车机壁纸分类", selection: $section) {
-                    ForEach(SectionChoice.allCases) { Text($0.title).tag($0) }
+                ScrollViewReader { reader in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(sections + [.other]) { item in
+                                let selected = item.id == section.id
+                                Button { selectedSectionID = item.id } label: {
+                                    Text(item.title).font(.subheadline.weight(.medium))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 12)
+                                        .frame(minHeight: 34)
+                                        .foregroundStyle(selected ? Color.white : .primary)
+                                        .background(selected ? CanvasTheme.accent : Color(uiColor: .tertiarySystemFill),
+                                                    in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                                .id(item.id)
+                            }
+                        }
+                    }
+                    .onCompatibleChange(of: selectedSectionID) { _, id in
+                        if let id { reader.scrollTo(id, anchor: .center) }
+                    }
                 }
-                .pickerStyle(.segmented)
                 Button { uploading = true } label: {
                     Image(systemName: "square.and.arrow.up")
                         .frame(width: 44, height: 44)
@@ -65,7 +89,7 @@ struct CarWallpaperGalleryPicker: View {
             }
             .padding(.horizontal)
             .disabled(download != nil)
-            if let problem {
+            if let problem = sectionProblem ?? problem {
                 Text(problem).font(.footnote).foregroundStyle(.secondary)
                     .padding(.horizontal)
             }
@@ -75,7 +99,8 @@ struct CarWallpaperGalleryPicker: View {
                 pairedGallery
             }
         }
-        .task(id: section) {
+        .task { await reloadSections() }
+        .task(id: section.id) {
             problem = nil
             if section == .other { await reloadGroups() }
             else { await reloadPairs(section) }
@@ -102,6 +127,7 @@ struct CarWallpaperGalleryPicker: View {
         }
         .sheet(isPresented: $uploading, onDismiss: {
             Task {
+                await reloadSections()
                 await reloadGroups()
                 catalogRevision += 1
             }
@@ -112,27 +138,24 @@ struct CarWallpaperGalleryPicker: View {
 
     private var pairedGallery: some View {
         ScrollView {
-            if let pairs = catalog[section] {
+            if let pairs = catalog[section.id] {
                 if pairs.isEmpty {
                     Text("暂无此车型的浅深壁纸")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 30)
                 }
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 14) {
+                LazyVStack(spacing: 14) {
                     ForEach(pairs) { pair in
                         Button {
                             if allowsDual { download = Import(assets: [pair.light, pair.dark], section: section) }
                             else { pendingPair = pair }
                         } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                CarWallpaperPairPreview(light: pair.light, dark: pair.dark, showDark: showDark)
-                                    .aspectRatio(4, contentMode: .fit)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                                Text(pair.title).font(.caption.weight(.medium)).lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                            CarWallpaperPairPreview(light: pair.light, dark: pair.dark, showDark: showDark)
+                                .aspectRatio(MakerPhoto.carWallpaperSize, contentMode: .fit)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .frame(maxWidth: .infinity)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(pair.title)
@@ -145,7 +168,11 @@ struct CarWallpaperGalleryPicker: View {
                 ProgressView().padding(.top, 30)
             }
         }
-        .refreshable { await reloadPairs(section) }
+        .refreshable {
+            let selected = section
+            await reloadSections()
+            if section.id == selected.id { await reloadPairs(selected) }
+        }
         .overlay {
             if download != nil {
                 ProgressView("正在载入壁纸…")
@@ -164,38 +191,78 @@ struct CarWallpaperGalleryPicker: View {
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
                 }
                 let category = GalleryCategory(id: group.id, title: group.title, kind: "catalog", hidden: group.hidden)
-                ServerWallpaperGalleryView(category: category, seriesGrid: true, onRefresh: reloadGroups) { pick in
+                ServerWallpaperGalleryView(category: category, seriesGrid: true, onRefresh: {
+                    await reloadSections()
+                    await reloadGroups()
+                }) { pick in
                     use([GalleryPick(data: pick.data, source: "car_wallpapers", assetID: pick.assetID)])
                 }
                 .id("\(group.id)-\(catalogRevision)")
             } else {
-                Text("暂无其他系列").foregroundStyle(.secondary).padding(.top, 24)
-                Spacer()
+                ScrollView {
+                    Text("暂无其他系列").foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 24)
+                }
+                .refreshable {
+                    await reloadSections()
+                    await reloadGroups()
+                }
             }
         }
     }
 
+    private func reloadSections() async {
+        let key = "car-pair-groups"
+        if sections.isEmpty, let data = CatalogLibrary.savedData(key),
+           let cached = try? JSONDecoder().decode(SectionFeed.self, from: data) {
+            applySections(cached.items)
+        }
+        guard ServiceGate.enabled else { return }
+        do {
+            let url = ServiceGate.join("v1/car-wallpaper/gallery/pair-groups")
+            var request = URLRequest(url: url, timeoutInterval: 12)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            let feed = try JSONDecoder().decode(SectionFeed.self, from: data)
+            try Task.checkCancellation()
+            CatalogLibrary.rememberData(data, name: key)
+            applySections(feed.items)
+            sectionProblem = nil
+        } catch {
+            if !Task.isCancelled && sections.isEmpty { sectionProblem = "暂时无法加载车型分类。" }
+        }
+    }
+
+    private func applySections(_ items: [SectionChoice]) {
+        sections = items
+        if selectedSectionID != SectionChoice.other.id && !items.contains(where: { $0.id == selectedSectionID }) {
+            selectedSectionID = items.first?.id
+        }
+    }
+
     private func reloadPairs(_ brand: SectionChoice) async {
-        let key = "car-pairs-\(brand.rawValue)"
+        let key = "car-pairs-\(brand.id)"
         if let data = CatalogLibrary.savedData(key), let saved = try? JSONDecoder().decode(PairFeed.self, from: data) {
-            catalog[brand] = saved.items
+            catalog[brand.id] = saved.items
         }
         guard ServiceGate.enabled else {
-            if catalog[brand] == nil { catalog[brand] = [] }
+            if catalog[brand.id] == nil { catalog[brand.id] = [] }
             return
         }
         do {
-            let url = ServiceGate.join("v1/car-wallpaper/gallery/pairs/\(brand.rawValue)")
+            let url = ServiceGate.join("v1/car-wallpaper/gallery/pairs/\(brand.id)")
             let (data, response) = try await URLSession.shared.data(from: url)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
             let feed = try JSONDecoder().decode(PairFeed.self, from: data)
             try Task.checkCancellation()
             CatalogLibrary.rememberData(data, name: key)
-            catalog[brand] = feed.items
+            catalog[brand.id] = feed.items
             if section == brand { problem = nil }
         } catch {
             guard !Task.isCancelled else { return }
-            if catalog[brand] == nil { catalog[brand] = [] }
+            if catalog[brand.id] == nil { catalog[brand.id] = [] }
             if section == brand { problem = "暂时无法加载双图，请下拉重试。" }
         }
     }
@@ -216,7 +283,7 @@ struct CarWallpaperGalleryPicker: View {
                 let data = try await CatalogLibrary.originalData(item)
                 try Task.checkCancellation()
                 picks.append(GalleryPick(data: data, source: "car_wallpapers", assetID: asset.id,
-                                         cadillacCrop: request.section == .cadillac))
+                                         cadillacCrop: request.section.cadillac))
             }
             use(picks)
         } catch {
@@ -263,7 +330,7 @@ private struct CarWallpaperPairPreview: View {
     }
 
     private func frame(_ image: UIImage, size: CGSize) -> some View {
-        Image(uiImage: image).resizable().scaledToFit()
+        Image(uiImage: image).resizable().scaledToFill()
             .frame(width: size.width, height: size.height)
             .clipped()
     }
