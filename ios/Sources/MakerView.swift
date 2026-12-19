@@ -11,6 +11,7 @@ struct ComposeWallpaperView: View {
 
     @EnvironmentObject var model: WorkshopModel
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var galleryImport: GalleryImport?
     private let isVisible: Bool
     private let openGallery: (() -> Void)?
@@ -97,7 +98,11 @@ struct ComposeWallpaperView: View {
                     }
                 }
                 VStack(spacing: 14) {
-                    ZoomableWallpaperPreview(image: previewPhotoID == photo?.id ? preview : nil, resetID: photo?.id)
+                    ZoomableWallpaperPreview(image: photos.contains { $0.id == previewPhotoID } ? preview : nil,
+                                             resetID: previewPhotoID, crossfades: !reduceMotion)
+                        .overlay(alignment: .topLeading) {
+                            if photo != nil { previewControls.padding(6) }
+                        }
                         .overlay {
                             if photos.isEmpty {
                                 Label("选择一张壁纸", systemImage: "photo.on.rectangle.angled")
@@ -134,64 +139,13 @@ struct ComposeWallpaperView: View {
                         .accessibilityLabel("当前壁纸预览")
                         .accessibilityIdentifier("maker.preview")
                     if photo != nil {
-                        HStack(alignment: .top, spacing: 8) {
-                            if photos.count > 1 || canAddCarPhoto {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 10) {
-                                        ForEach(Array(photos.enumerated()), id: \.element.id) { index, item in
-                                            Button { current = index } label: {
-                                                VStack(spacing: 4) {
-                                                    MakerThumbnail(url: item.url)
-                                                        .frame(width: 72, height: 48)
-                                                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                                                        .overlay(alignment: .topTrailing) {
-                                                            if current == index {
-                                                                Image(systemName: "checkmark.circle.fill")
-                                                                    .font(.caption.weight(.semibold))
-                                                                    .foregroundStyle(.white, CanvasTheme.accent)
-                                                                    .padding(3)
-                                                            }
-                                                        }
-                                                        .allowsHitTesting(false)
-                                                        .accessibilityHidden(true)
-                                                    Text(item.carRole?.title ?? "第 \(index + 1) 张")
-                                                        .font(.caption2)
-                                                }
-                                                .padding(5)
-                                                .background(current == index ? CanvasTheme.accent.opacity(0.15) : Color.clear,
-                                                            in: RoundedRectangle(cornerRadius: 12))
-                                                .contentShape(Rectangle())
-                                            }.buttonStyle(.plain).disabled(locked)
-                                                .accessibilityAddTraits(current == index ? .isSelected : [])
-                                                .accessibilityIdentifier("maker.thumbnail.\(index)")
-                                        }
-                                        if canAddCarPhoto {
-                                            Button { secondPhotoTarget = photo } label: {
-                                                Image(systemName: "plus")
-                                                    .font(.system(size: 20, weight: .medium))
-                                                    .foregroundStyle(CanvasTheme.accent)
-                                                    .frame(width: 48, height: 48)
-                                                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 9))
-                                                    .contentShape(Rectangle())
-                                            }
-                                            .buttonStyle(.plain)
-                                            .disabled(locked)
-                                            .accessibilityLabel("添加一张壁纸")
-                                            .accessibilityIdentifier("maker.addCarPhoto")
-                                        }
-                                    }
-                                }
-                            } else {
-                                Spacer(minLength: 0)
-                            }
-                            Text("输出尺寸：\(outputSize == .zero ? "读取中…" : outputLabel)")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.top, 5)
-                                .accessibilityIdentifier("maker.output")
-                        }
+                        Text("输出尺寸：\(outputSize == .zero ? "读取中…" : outputLabel)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .accessibilityIdentifier("maker.output")
                     }
                     if photo != nil {
                         Text("CarPlay 使用当前选中的单图替换，车机壁纸可用单图或双图制作。")
@@ -755,6 +709,66 @@ struct ComposeWallpaperView: View {
         let pixels = try? await Task.detached { try WallpaperRenderer.pixelSize(url) }.value
         if !Task.isCancelled { sourcePixels = pixels; sourcePixelsPhotoID = photo.id }
     }
+    private var previewControls: some View {
+        let pair = carPhotos
+        let otherPhotos = photos.filter { item in !pair.contains { $0.id == item.id } }
+        return HStack(spacing: 4) {
+            if pair.count == 2 {
+                HStack(spacing: 2) {
+                    ForEach(pair) { item in
+                        let light = item.carRole == .light
+                        let selected = item.id == photo?.id
+                        Button { selectPreview(item) } label: {
+                            Text(light ? "浅色" : "深色")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(selected ? Color.black : .white)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 32)
+                                .background(selected ? Color.white : .clear, in: Capsule())
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier(light ? "maker.wallpaper.light" : "maker.wallpaper.dark")
+                    }
+                }
+                .padding(.horizontal, 6)
+                .background {
+                    Capsule().fill(.black.opacity(0.55)).frame(height: 38)
+                }
+            } else if canAddCarPhoto {
+                Button { secondPhotoTarget = photo } label: { previewControlIcon("plus") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("添加一张壁纸")
+                    .accessibilityIdentifier("maker.addCarPhoto")
+            }
+            if !otherPhotos.isEmpty {
+                Menu {
+                    ForEach(otherPhotos) { item in
+                        Button(item.carRole?.title ?? item.sourceName ?? "其他壁纸") { selectPreview(item) }
+                    }
+                } label: { previewControlIcon("ellipsis") }
+                .accessibilityLabel("其他壁纸草稿")
+            }
+        }
+        .disabled(locked)
+    }
+
+    private func previewControlIcon(_ icon: String) -> some View {
+        Image(systemName: icon)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 32, height: 32)
+            .background(.black.opacity(0.55), in: Circle())
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    private func selectPreview(_ item: MakerPhoto) {
+        if let index = photos.firstIndex(where: { $0.id == item.id }) { current = index }
+    }
+
     private func refreshPreview() async {
         guard let photo else { preview = nil; return }
         previewing = true
@@ -832,14 +846,5 @@ private struct WallpaperApplyButtonStyle: ButtonStyle {
             .background(color, in: Capsule())
             .contentShape(Capsule())
             .opacity(!isEnabled ? 0.5 : configuration.isPressed ? 0.8 : 1)
-    }
-}
-
-private struct MakerThumbnail: View {
-    let url: URL
-    @State private var image: UIImage?
-    var body: some View {
-        Group { if let image { Image(uiImage: image).resizable().scaledToFill() } else { Color(uiColor: .tertiarySystemFill) } }
-            .task(id: url) { image = await Task.detached { try? WallpaperRenderer.load(url, maximum: 160) }.value }
     }
 }

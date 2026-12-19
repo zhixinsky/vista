@@ -116,11 +116,15 @@ struct ZoomableWallpaperPreview: View {
     var aspectRatio: CGFloat = 16.0 / 9.0
     var cornerRadius: CGFloat = 18
     var fitInside = false
+    var crossfades = false
     @State private var resetViewID = 0
     var body: some View {
         Color(uiColor: .tertiarySystemFill)
             .aspectRatio(aspectRatio, contentMode: .fit)
-            .overlay { NativeWallpaperZoom(image: image, resetID: resetID, resetViewID: resetViewID, fitInside: fitInside) }
+            .overlay {
+                NativeWallpaperZoom(image: image, resetID: resetID, resetViewID: resetViewID,
+                                    fitInside: fitInside, crossfades: crossfades)
+            }
             .overlay(alignment: .bottomTrailing) {
                 if image != nil {
                     HStack(spacing: 6) {
@@ -148,8 +152,11 @@ private struct NativeWallpaperZoom: UIViewRepresentable {
     let resetID: UUID?
     let resetViewID: Int
     let fitInside: Bool
+    let crossfades: Bool
     func makeUIView(context: Context) -> WallpaperZoomView { WallpaperZoomView() }
-    func updateUIView(_ view: WallpaperZoomView, context: Context) { view.configure(image: image, id: resetID, resetViewID: resetViewID, fitInside: fitInside) }
+    func updateUIView(_ view: WallpaperZoomView, context: Context) {
+        view.configure(image: image, id: resetID, resetViewID: resetViewID, fitInside: fitInside, crossfades: crossfades)
+    }
     static func dismantleUIView(_ view: WallpaperZoomView, coordinator: ()) { view.restoreScrolling() }
 }
 
@@ -208,10 +215,11 @@ private final class WallpaperZoomView: UIView, UIGestureRecognizerDelegate {
         parentScroll = nil
         originalMaximumTouches = nil
     }
-    func configure(image: UIImage?, id: UUID?, resetViewID: Int, fitInside: Bool) {
+    func configure(image: UIImage?, id: UUID?, resetViewID: Int, fitInside: Bool, crossfades: Bool) {
         if self.fitInside != fitInside { self.fitInside = fitInside; setNeedsLayout() }
         backdrop.isHidden = fitInside
         blur.isHidden = fitInside
+        let shouldFade = crossfades && identity != id && picture.image != nil && image != nil && window != nil
         if identity != id || lastResetViewID != resetViewID {
             scale = 1
             offset = .zero
@@ -219,7 +227,21 @@ private final class WallpaperZoomView: UIView, UIGestureRecognizerDelegate {
             lastResetViewID = resetViewID
             setNeedsLayout()
         }
-        if picture.image !== image { picture.image = image; backdrop.image = image; setNeedsLayout() }
+        guard picture.image !== image else { return }
+        if shouldFade {
+            UIView.transition(with: self, duration: 0.28,
+                              options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState],
+                              animations: {
+                self.picture.image = image
+                self.backdrop.image = image
+                self.setNeedsLayout()
+                self.layoutIfNeeded()
+            }, completion: nil)
+        } else {
+            picture.image = image
+            backdrop.image = image
+            setNeedsLayout()
+        }
     }
     override func layoutSubviews() {
         super.layoutSubviews()

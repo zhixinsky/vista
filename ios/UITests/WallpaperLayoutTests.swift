@@ -14,12 +14,12 @@ final class WallpaperLayoutTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["绑定车机"].waitForExistence(timeout: 5))
     }
 
-    func testWideThumbnailsCanSelectBothCarWallpaperPhotos() {
+    func testPreviewControlsCanSelectBothCarWallpaperPhotos() {
         let app = XCUIApplication()
         app.launchArguments = ["-CCGuideSeen", "YES", "-MakerDualWallpaperUITestFixture", "-CarVistaOfflineCatalog"]
         app.launch()
-        let light = app.buttons["maker.thumbnail.0"]
-        let dark = app.buttons["maker.thumbnail.1"]
+        let light = app.buttons["maker.wallpaper.light"]
+        let dark = app.buttons["maker.wallpaper.dark"]
         XCTAssertTrue(dark.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["maker.addCarPhoto"].exists)
         XCTAssertTrue(light.isSelected)
@@ -46,11 +46,14 @@ final class WallpaperLayoutTests: XCTestCase {
         app.launchArguments = ["-CCGuideSeen", "YES", "-MakerUITestFixture", "-CarVistaOfflineCatalog"]
         app.launch()
         let preview = app.descendants(matching: .any)["maker.preview"].firstMatch
+        let output = app.staticTexts["maker.output"]
         let crop = app.buttons["maker.adjust"]
         XCTAssertTrue(preview.waitForExistence(timeout: 15))
         XCTAssertTrue(crop.waitForExistence(timeout: 15))
         XCTAssertGreaterThan(preview.frame.width, 0)
         XCTAssertEqual(preview.frame.width / preview.frame.height, 16.0 / 9.0, accuracy: 0.04)
+        XCTAssertGreaterThanOrEqual(output.frame.minY, preview.frame.maxY)
+        XCTAssertEqual(output.frame.maxX, preview.frame.maxX, accuracy: 2)
         XCTAssertGreaterThanOrEqual(crop.frame.minY, preview.frame.maxY)
         XCTAssertTrue(crop.isHittable)
         crop.tap()

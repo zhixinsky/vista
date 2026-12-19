@@ -57,13 +57,11 @@ struct CarWallpaperGalleryPicker: View {
                     ForEach(SectionChoice.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                if section != .other {
-                    Button { uploading = true } label: {
-                        Image(systemName: "square.and.arrow.up")
-                            .frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("上传壁纸")
+                Button { uploading = true } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .frame(width: 44, height: 44)
                 }
+                .accessibilityLabel("上传壁纸")
             }
             .padding(.horizontal)
             .disabled(download != nil)
@@ -159,9 +157,7 @@ struct CarWallpaperGalleryPicker: View {
 
     private var legacyGallery: some View {
         VStack(spacing: 8) {
-            GallerySeriesBar(groups: legacyGroups, selectedID: legacyGroup?.id, select: { selectedGroupID = $0 }) {
-                uploading = true
-            }
+            GallerySeriesBar(groups: legacyGroups, selectedID: legacyGroup?.id, select: { selectedGroupID = $0 })
             if let group = legacyGroup {
                 if let author = group.author, !author.isEmpty {
                     Text("作者：\(author)").font(.footnote).foregroundStyle(.secondary)

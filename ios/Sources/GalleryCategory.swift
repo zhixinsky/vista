@@ -371,9 +371,8 @@ struct SeriesGalleryView: View {
     }
 
     private var seriesBar: some View {
-        GallerySeriesBar(groups: visibleGroups, selectedID: selected?.id, select: { selectedID = $0 }) {
-            showingUpload = true
-        }
+        GallerySeriesBar(groups: visibleGroups, selectedID: selected?.id,
+                         select: { selectedID = $0 }, upload: { showingUpload = true })
     }
 
     private func reload() async {
@@ -400,7 +399,7 @@ struct GallerySeriesBar: View {
     let groups: [SeriesGroup]
     let selectedID: String?
     let select: (String) -> Void
-    let upload: () -> Void
+    var upload: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 8) {
@@ -428,17 +427,19 @@ struct GallerySeriesBar: View {
                     if let id { reader.scrollTo(id, anchor: .center) }
                 }
             }
-            Button(action: upload) {
-                Text("上传壁纸")
-                    .font(.caption.weight(.semibold))
-                    .fixedSize()
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: 44)
+            if let upload {
+                Button(action: upload) {
+                    Text("上传壁纸")
+                        .font(.caption.weight(.semibold))
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
+                .padding(.trailing, 8)
+                .accessibilityIdentifier("gallery.series.upload")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(Color.accentColor)
-            .padding(.trailing, 8)
-            .accessibilityIdentifier("gallery.series.upload")
         }
     }
 }
