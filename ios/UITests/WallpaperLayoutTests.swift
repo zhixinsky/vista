@@ -20,14 +20,14 @@ final class WallpaperLayoutTests: XCTestCase {
         app.launch()
         let light = app.buttons["maker.thumbnail.0"]
         let dark = app.buttons["maker.thumbnail.1"]
-        let current = app.staticTexts["maker.currentPhoto"]
         XCTAssertTrue(dark.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["maker.addCarPhoto"].exists)
-        XCTAssertEqual(current.label, "浅色壁纸")
+        XCTAssertTrue(light.isSelected)
         dark.tap()
-        XCTAssertEqual(current.label, "深色壁纸")
+        XCTAssertTrue(dark.isSelected)
+        XCTAssertFalse(light.isSelected)
         light.tap()
-        XCTAssertEqual(current.label, "浅色壁纸")
+        XCTAssertTrue(light.isSelected)
     }
 
     func testSingleOrdinaryPhotoCanOpenSecondPhotoPicker() {

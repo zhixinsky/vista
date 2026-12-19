@@ -129,6 +129,21 @@ struct ComposeWallpaperView: View {
                                 .padding(6)
                             }
                         }
+                        .overlay(alignment: .bottomTrailing) {
+                            if photo != nil {
+                                Text(outputLabel)
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(.black.opacity(0.65), in: Capsule())
+                                    .padding(8)
+                                    .padding(.bottom, previewPhotoID == photo?.id && preview != nil ? 36 : 0)
+                                    .allowsHitTesting(false)
+                                    .accessibilityLabel(outputSize == .zero ? outputLabel : "输出尺寸 \(outputLabel)")
+                                    .accessibilityIdentifier("maker.output")
+                            }
+                        }
                         .clipShape(RoundedRectangle(cornerRadius: 18))
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel("当前壁纸预览")
@@ -180,13 +195,11 @@ struct ComposeWallpaperView: View {
                             }
                         }
                     }
-                    if let photo {
-                        HStack {
-                            Text(photo.carRole?.title ?? photo.sourceName ?? "当前照片").font(.subheadline.bold())
-                                .accessibilityIdentifier("maker.currentPhoto")
-                            Spacer()
-                            Text("输出 \(outputLabel)").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("maker.output")
-                        }
+                    if photo != nil {
+                        Text("车机壁纸支持单图或浅深双图，CarPlay 使用当前选中的一张。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if let photo {
                         let shared = generated[photo.id]?.contains { sharedHistory.split(separator: "|").contains(Substring($0.id.uuidString)) } ?? false
