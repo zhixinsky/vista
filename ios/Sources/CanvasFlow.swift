@@ -95,7 +95,7 @@ struct CanvasHomeView: View {
             }
             .tabItem { Label("图库", systemImage: "photo.stack") }.tag(Tab.gallery)
 
-            CompatibleNavigation { CanvasHistoryView() }
+            CompatibleNavigation { CanvasHistoryView(showsPageHeader: true) }
                 .tabItem { Label("我的壁纸", systemImage: "photo.stack") }.tag(Tab.history)
 
             CompatibleNavigation { CanvasSettingsView() }
@@ -106,12 +106,39 @@ struct CanvasHomeView: View {
         .sheet(isPresented: $guide, onDismiss: { guideSeen = true }) { CanvasGuideView() }
     }
 }
+
+private extension View {
+    @ViewBuilder
+    func canvasPageHeader<Actions: View>(_ title: String, @ViewBuilder actions: @escaping () -> Actions) -> some View {
+        let content = safeAreaInset(edge: .top, spacing: 0) {
+            HStack(spacing: 0) {
+                Text(title)
+                    .font(.largeTitle.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                actions()
+            }
+            .frame(minHeight: 44)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
+            .background(Color(uiColor: .systemBackground))
+        }
+        if #available(iOS 16, *) {
+            content.toolbar(.hidden, for: .navigationBar)
+        } else {
+            content.navigationBarHidden(true)
+        }
+    }
+}
+
 private enum HistoryShareFilter: String, CaseIterable, Identifiable {
     case all = "全部", shared = "已共享", unshared = "未共享"
     var id: String { rawValue }
 }
 
 struct CanvasHistoryView: View {
+    var showsPageHeader = false
     @EnvironmentObject var model: WorkshopModel
     @AppStorage("CarVistaSharedHistory") private var sharedHistory = ""
     @State private var clear = false
@@ -151,7 +178,43 @@ struct CanvasHistoryView: View {
             }
         }
     }
-    var body: some View {
+    private var toolsMenu: some View {
+        Menu {
+            Button { showCache = true } label: { Label("壁纸缓存", systemImage: "folder") }
+                .accessibilityIdentifier("wallpaper.cache")
+            Button { shareCodeInput = ""; enteringCode = true } label: { Label("输入分享码", systemImage: "text.badge.plus") }
+            Button { importingBitmap = true } label: { Label("导入 CPBitmap", systemImage: "square.and.arrow.down") }
+                .disabled(model.busy)
+            Button(role: .destructive) { clear = true } label: { Label("全部清空", systemImage: "trash") }
+                .disabled(model.history.isEmpty || model.busy)
+        } label: {
+            if showsPageHeader {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 20))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            } else {
+                Label("壁纸工具", systemImage: "ellipsis.circle")
+            }
+        }
+        .accessibilityLabel("壁纸工具")
+        .accessibilityIdentifier("history.tools")
+    }
+
+    @ViewBuilder
+    private var historyPage: some View {
+        if showsPageHeader {
+            historyList.canvasPageHeader("我的壁纸") { toolsMenu }
+        } else {
+            historyList
+                .navigationTitle("我的壁纸")
+                .navigationBarTitleDisplayMode(.inline)
+                .compatibleNavigationBarVisible()
+                .toolbar { toolsMenu }
+        }
+    }
+
+    private var historyList: some View {
         List {
             Button { showingUploadedSeries = true } label: {
                 Label("管理上传壁纸", systemImage: "rectangle.stack")
@@ -199,6 +262,10 @@ struct CanvasHistoryView: View {
                 .swipeActions { Button("删除", role: .destructive) { remove = collection }.disabled(model.busy) }
             }
         }
+    }
+
+    var body: some View {
+        historyPage
             .compatibleDestination(isPresented: Binding(
                 get: { detailTarget != nil },
                 set: { if !$0 { detailTarget = nil; codeStatusRevision += 1 } }
@@ -215,18 +282,6 @@ struct CanvasHistoryView: View {
             }
             .onAppear { codeStatusRevision += 1 }
             .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in codeStatusRevision += 1 }
-            .navigationTitle("我的壁纸").navigationBarTitleDisplayMode(.inline).compatibleNavigationBarVisible()
-            .toolbar {
-                Menu {
-                    Button { showCache = true } label: { Label("壁纸缓存", systemImage: "folder") }
-                        .accessibilityIdentifier("wallpaper.cache")
-                    Button { shareCodeInput = ""; enteringCode = true } label: { Label("输入分享码", systemImage: "text.badge.plus") }
-                    Button { importingBitmap = true } label: { Label("导入 CPBitmap", systemImage: "square.and.arrow.down") }
-                        .disabled(model.busy)
-                    Button(role: .destructive) { clear = true } label: { Label("全部清空", systemImage: "trash") }.disabled(model.history.isEmpty || model.busy)
-                } label: { Label("壁纸工具", systemImage: "ellipsis.circle") }
-                    .accessibilityIdentifier("history.tools")
-            }
             .sheet(isPresented: $showingUploadedSeries) { UserSeriesView() }
             .compatibleDestination(isPresented: $showCache) { CacheBrowserView() }
             .alert("输入分享码", isPresented: $enteringCode) {
@@ -1225,7 +1280,7 @@ struct CanvasSettingsView: View {
                 Text("CarVista 错误日志及诊断信息会发送到服务端，用于改进兼容性和优化。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-        }.navigationTitle("设置").navigationBarTitleDisplayMode(.inline).compatibleNavigationBarVisible()
+        }.canvasPageHeader("设置") { EmptyView() }
             .sheet(isPresented: $guide) { CanvasGuideView() }
     }
 

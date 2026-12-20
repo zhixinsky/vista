@@ -189,6 +189,7 @@ struct WallpaperGalleryView: View {
             galleryPlaceholder("筛选", icon: "slider.horizontal.3")
         }
         .padding(.horizontal, 16)
+        .padding(.top, 8)
         .padding(.bottom, 12)
         .background(Color(uiColor: .systemBackground))
     }
@@ -228,7 +229,7 @@ struct WallpaperGalleryView: View {
                 withAnimation { proxy.scrollTo(value, anchor: .center) }
             }
         }
-        .padding(.bottom, showsGalleryHeader ? 10 : 0)
+        .padding(.bottom, showsGalleryHeader ? 5 : 0)
     }
 
     @ViewBuilder
