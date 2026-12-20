@@ -215,7 +215,7 @@ struct UserSeriesView: View {
                 Button("创建系列") { Task { await create() } }
                     .disabled(!hasDetails || (destination == .car && creationCarScreen == nil))
             } footer: {
-                Text("新系列默认未上架。你可以稍后在「管理上传壁纸」添加照片并上架。")
+                Text("新系列默认上架，壁纸上传后会公开。你可以随时在「管理上传壁纸」中下架系列。")
             }
         case .detail(let id):
             if let item = series.first(where: { $0.id == id }) { details(item) }

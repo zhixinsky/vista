@@ -162,10 +162,18 @@ struct SeriesHomeEntry: Identifiable, Hashable {
     }
 }
 
+enum UploadedWallpaperTitle {
+    static func isGenerated(_ title: String) -> Bool {
+        title.trimmingCharacters(in: .whitespacesAndNewlines)
+            .range(of: #"^(壁纸|wallpaper)-[0-9a-fA-F]{8}$"#, options: .regularExpression) != nil
+    }
+}
+
 struct ServerWallpaperGalleryView: View {
     let category: GalleryCategory
     let seriesGrid: Bool
     let pageSize: Int?
+    let hidesGeneratedTitles: Bool
     let use: (GalleryPick) -> Void
     let onRefresh: (() async -> Void)?
     @EnvironmentObject private var model: WorkshopModel
@@ -175,11 +183,12 @@ struct ServerWallpaperGalleryView: View {
     @State private var importingID: String?
     @State private var problem: String?
 
-    init(category: GalleryCategory, seriesGrid: Bool = false, pageSize: Int? = nil,
+    init(category: GalleryCategory, seriesGrid: Bool = false, pageSize: Int? = nil, hidesGeneratedTitles: Bool = false,
          onRefresh: (() async -> Void)? = nil, use: @escaping (GalleryPick) -> Void) {
         self.category = category
         self.seriesGrid = seriesGrid
         self.pageSize = pageSize
+        self.hidesGeneratedTitles = hidesGeneratedTitles
         self.use = use
         self.onRefresh = onRefresh
         _items = State(initialValue: GalleryCategory.savedAssets(category.id))
@@ -233,7 +242,8 @@ struct ServerWallpaperGalleryView: View {
     }
 
     private func wallpaperButton(_ item: CatalogItem) -> some View {
-        Button { select(item) } label: {
+        let showsTitle = !hidesGeneratedTitles || !UploadedWallpaperTitle.isGenerated(item.title)
+        return Button { select(item) } label: {
             VStack(alignment: .leading, spacing: 6) {
                 Group {
                     if seriesGrid {
@@ -250,20 +260,24 @@ struct ServerWallpaperGalleryView: View {
                     .overlay {
                         if importingID == item.id { WallpaperDownloadCover(compact: true) }
                     }
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(item.title).font(.subheadline).lineLimit(1)
-                    Spacer(minLength: 4)
-                    let remote = item.remote
-                    if !seriesGrid, remote.width > 0, remote.height > 0 {
-                        Text("\(remote.width) × \(remote.height)")
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                let remote = item.remote
+                if showsTitle || (!seriesGrid && remote.width > 0 && remote.height > 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if showsTitle { Text(item.title).font(.subheadline).lineLimit(1) }
+                        Spacer(minLength: 4)
+                        if !seriesGrid, remote.width > 0, remote.height > 0 {
+                            Text("\(remote.width) × \(remote.height)")
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(importingID != nil || model.busy)
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(showsTitle ? item.title : "使用壁纸"))
+        .disabled(importingID != nil || model.busy)
     }
 
     private func showNextPage() {
@@ -307,6 +321,7 @@ struct SeriesGroup: Decodable, Identifiable, Hashable {
     let author: String?
     let isDefault: Bool?
     let previewURL: String
+    var isUserSeries: Bool { author != nil || id.hasPrefix("user-series-") }
 
     enum CodingKeys: String, CodingKey {
         case id, title, hidden, count, author
@@ -359,7 +374,8 @@ struct SeriesGalleryView: View {
                 } else {
                     VStack(spacing: 0) {
                         authorLine(selected)
-                        ServerWallpaperGalleryView(category: selected.catalogCategory, seriesGrid: true, use: use)
+                        ServerWallpaperGalleryView(category: selected.catalogCategory, seriesGrid: true,
+                                                   hidesGeneratedTitles: selected.isUserSeries, use: use)
                     }.id(selected.id)
                 }
             } else if loading {
@@ -530,12 +546,14 @@ private struct DefaultSeriesContents: View {
                         Spacer()
                         Text(selectedFolder.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                     }.padding(.horizontal, 16).padding(.vertical, 10)
-                    ServerWallpaperGalleryView(category: selectedFolder.catalogCategory, seriesGrid: true, use: use)
+                    ServerWallpaperGalleryView(category: selectedFolder.catalogCategory, seriesGrid: true,
+                                               hidesGeneratedTitles: selectedFolder.isUserSeries, use: use)
                 }
             } else if folders == nil {
                 ProgressView("正在加载…").frame(maxHeight: .infinity)
             } else if visibleFolders.isEmpty || (visibleFolders.count == 1 && visibleFolders.first?.id == group.id) {
-                ServerWallpaperGalleryView(category: group.catalogCategory, seriesGrid: true, use: use)
+                ServerWallpaperGalleryView(category: group.catalogCategory, seriesGrid: true,
+                                           hidesGeneratedTitles: group.isUserSeries, use: use)
             } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 14) {

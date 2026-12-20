@@ -12,15 +12,18 @@ private struct GallerySearchResult: Identifiable {
 
     let id: String
     let title: String
+    let showsTitle: Bool
     let author: String?
     let category: String
     let preview: URL?
     let media: Media
     private let fields: [String]
 
-    init(id: String, title: String, author: String?, category: String, description: String, preview: URL?, media: Media) {
+    init(id: String, title: String, author: String?, category: String, description: String, preview: URL?, media: Media,
+         showsTitle: Bool = true) {
         self.id = id
         self.title = title
+        self.showsTitle = showsTitle
         self.author = author
         self.category = category
         self.preview = preview
@@ -96,13 +99,14 @@ private enum GallerySearchIndex {
     }
 
     private static func assets(_ id: String, category: String, source: String,
-                               author: String? = nil) async -> GallerySearchBatch {
+                               author: String? = nil, hidesGeneratedTitles: Bool = false) async -> GallerySearchBatch {
         guard !Task.isCancelled else { return GallerySearchBatch() }
         let loaded = ServiceGate.enabled ? try? await GalleryCategory.assets(id) : nil
         let items = (loaded ?? GalleryCategory.savedAssets(id)).map { item in
             GallerySearchResult(id: "\(source):\(item.id)", title: item.title, author: author, category: category,
                                 description: "", preview: ServiceClient.publicURL(item.remote.previewURL),
-                                media: .catalog(item, source: source))
+                                media: .catalog(item, source: source),
+                                showsTitle: !hidesGeneratedTitles || !UploadedWallpaperTitle.isGenerated(item.title))
         }
         return GallerySearchBatch(items: items, incomplete: loaded == nil)
     }
@@ -125,12 +129,14 @@ private enum GallerySearchIndex {
                     for folder in visibleFolders {
                         let folderName = folder.id == group.id ? name : "\(name) · \(folder.title)"
                         result.append(await assets(folder.id, category: folderName, source: "catalog",
-                                                   author: folder.author ?? group.author))
+                                                   author: folder.author ?? group.author,
+                                                   hidesGeneratedTitles: folder.isUserSeries || group.isUserSeries))
                     }
                     continue
                 }
             }
-            result.append(await assets(group.id, category: name, source: "catalog", author: group.author))
+            result.append(await assets(group.id, category: name, source: "catalog", author: group.author,
+                                       hidesGeneratedTitles: group.isUserSeries))
         }
         return result
     }
@@ -143,7 +149,7 @@ private enum GallerySearchIndex {
         var result = GallerySearchBatch(incomplete: groups == nil || loadedSections == nil)
         for group in (groups ?? GalleryCategory.savedSeriesGroups(category.id)) where group.hidden == 0 {
             result.append(await assets(group.id, category: "\(category.title) · \(group.title)",
-                                       source: "car_wallpapers", author: group.author))
+                                       source: "car_wallpapers", author: group.author, hidesGeneratedTitles: group.isUserSeries))
         }
         for section in sections {
             guard !Task.isCancelled else { break }
@@ -208,7 +214,7 @@ struct GallerySearchView: View {
             if (first.pinned == true) != (second.pinned == true) { return first.pinned == true }
             return first.likes > second.likes
         }.map(\.title)
-        let wallpaperTitles = sharedTitles + results.map(\.title)
+        let wallpaperTitles = sharedTitles + results.filter(\.showsTitle).map(\.title)
         let seriesTitles = seriesEntries.map(\.title).filter { !["默认", "默认系列", "未分组"].contains($0) }
         var seen = Set<String>()
         var suggestions: [String] = []
@@ -465,7 +471,9 @@ struct GallerySearchView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(item.title).font(.subheadline.weight(.medium)).lineLimit(2)
+                        if item.showsTitle {
+                            Text(item.title).font(.subheadline.weight(.medium)).lineLimit(2)
+                        }
                         Text([item.author, item.category].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(.caption)
                             .foregroundStyle(.secondary)

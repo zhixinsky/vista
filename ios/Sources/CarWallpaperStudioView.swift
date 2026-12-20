@@ -276,7 +276,8 @@ struct CarWallpaperGalleryPicker: View {
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
                 }
                 let category = GalleryCategory(id: group.id, title: group.title, kind: "catalog", hidden: group.hidden)
-                ServerWallpaperGalleryView(category: category, seriesGrid: true, pageSize: carWallpaperPageSize, onRefresh: {
+                ServerWallpaperGalleryView(category: category, seriesGrid: true, pageSize: carWallpaperPageSize,
+                                           hidesGeneratedTitles: group.isUserSeries, onRefresh: {
                     await reloadSections()
                     await reloadGroups()
                 }) { pick in
