@@ -2,7 +2,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-private let carWallpaperPageSize = 12
+private let carWallpaperPageSize = 30
 
 enum CarWallpaperGalleryCatalog {
     struct SectionChoice: Decodable, Hashable, Identifiable {
