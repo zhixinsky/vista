@@ -4,6 +4,14 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum CarWallpaperUploadScreen: String, CaseIterable, Decodable, Hashable {
+    case buick, cadillac
+
+    var title: String { self == .buick ? "别克车机" : "凯迪拉克车机" }
+    var size: CGSize { self == .buick ? MakerPhoto.carWallpaperSize : MakerPhoto.cadillacWallpaperSize }
+    var requirement: String { "\(title)仅接受 \(Int(size.width)) × \(Int(size.height)) 像素的壁纸。" }
+}
+
 struct UploadedSeries: Decodable, Identifiable {
     struct Asset: Decodable, Identifiable {
         let id: String
@@ -17,6 +25,7 @@ struct UploadedSeries: Decodable, Identifiable {
     let title: String
     let author: String
     let parent_id: String?
+    let car_screen: CarWallpaperUploadScreen?
     let published: Int
     let owner_published: Int?
     var ownerEnabled: Bool { (owner_published ?? 1) == 1 }
@@ -43,6 +52,8 @@ struct UserSeriesView: View {
     @State private var title = ""
     @State private var author = ""
     @State private var destination: PublicationDestination
+    @State private var creationCarScreen: CarWallpaperUploadScreen?
+    @State private var uploadCarScreen: CarWallpaperUploadScreen?
     @State private var uploadKey = UUID()
     @State private var photos: [SelectedSeriesPhoto] = []
     @State private var message: String?
@@ -146,7 +157,7 @@ struct UserSeriesView: View {
             .task { await load() }
             .refreshable { await perform { try await refresh() } }
             .sheet(isPresented: $picking) {
-                SeriesPhotoPicker { selection in
+                SeriesPhotoPicker(preservesOriginal: uploadCarScreen != nil) { selection in
                     picking = false
                     if !selection.isEmpty { photos = selection.map { SelectedSeriesPhoto(provider: $0) }; message = nil }
                 }
@@ -184,9 +195,18 @@ struct UserSeriesView: View {
                     }
                 }
                 .onCompatibleChange(of: destination) { _, _ in uploadKey = UUID() }
+                if destination == .car {
+                    carScreenPicker($creationCarScreen)
+                        .onCompatibleChange(of: creationCarScreen) { _, _ in uploadKey = UUID() }
+                }
+            } footer: {
+                if destination == .car {
+                    Text(creationCarScreen?.requirement ?? "别克车机需 6008 × 934 像素，凯迪拉克车机需 8960 × 1320 像素。")
+                }
             }
             Section {
-                Button("创建系列") { Task { await create() } }.disabled(!hasDetails)
+                Button("创建系列") { Task { await create() } }
+                    .disabled(!hasDetails || (destination == .car && creationCarScreen == nil))
             } footer: {
                 Text("新系列默认未上架。你可以稍后在「管理上传壁纸」添加照片并上架。")
             }
@@ -227,6 +247,7 @@ struct UserSeriesView: View {
                     title = ""
                     author = ""
                     destination = PublicationDestination(parentID: creationParentID)
+                    creationCarScreen = nil
                     uploadKey = UUID()
                     show(.create)
                 } label: { Label("新建系列", systemImage: "plus") }
@@ -260,6 +281,9 @@ struct UserSeriesView: View {
         Section {
             LabeledSeriesValue(label: "作者", value: item.author)
             LabeledSeriesValue(label: "发布到", value: PublicationDestination(parentID: item.parent_id).rawValue)
+            if let screen = item.car_screen {
+                LabeledSeriesValue(label: "车机屏幕", value: screen.title)
+            }
             HStack {
                 Text("公开状态")
                 Spacer()
@@ -339,20 +363,43 @@ struct UserSeriesView: View {
     }
 
     private func uploadForm(_ item: UploadedSeries) -> some View {
-        Section {
+        let isCar = PublicationDestination(parentID: item.parent_id) == .car
+        let screen = isCar ? (item.car_screen ?? uploadCarScreen) : nil
+        return Section {
             LabeledSeriesValue(label: "上传到", value: item.title)
+            if isCar {
+                if let saved = item.car_screen {
+                    LabeledSeriesValue(label: "车机屏幕", value: saved.title)
+                } else {
+                    carScreenPicker($uploadCarScreen)
+                }
+            }
             Button(photos.isEmpty ? "选择照片" : "重新选择照片") { picking = true }
+                .disabled(isCar && screen == nil)
             if !photos.isEmpty {
                 LazyVGrid(columns: WallpaperGridPreview.columns, spacing: 12) {
                     ForEach(photos) { photo in
                         SelectedSeriesThumbnail(photo: photo)
                     }
                 }
-                Button("提交 \(photos.count) 张壁纸") { Task { await upload(to: item.id) } }
+                Button("提交 \(photos.count) 张壁纸") { Task { await upload(to: item, screen: screen) } }
+                    .disabled(isCar && screen == nil)
                 Button("清除选择") { photos = []; message = nil }
             }
         } footer: {
-            Text("每次最多选 20 张。系列已上架时，新壁纸上传后会直接公开。")
+            VStack(alignment: .leading, spacing: 4) {
+                if isCar { Text(screen?.requirement ?? "请先选择车机屏幕。") }
+                Text("每次最多选 20 张。系列已上架时，新壁纸上传后会直接公开。")
+            }
+        }
+    }
+
+    private func carScreenPicker(_ selection: Binding<CarWallpaperUploadScreen?>) -> some View {
+        Picker("车机屏幕", selection: selection) {
+            Text("请选择").tag(nil as CarWallpaperUploadScreen?)
+            ForEach(CarWallpaperUploadScreen.allCases, id: \.self) { screen in
+                Text(screen.title).tag(Optional(screen))
+            }
         }
     }
 
@@ -368,6 +415,7 @@ struct UserSeriesView: View {
 
     private func beginUpload(_ id: String) {
         photos = []
+        uploadCarScreen = series.first { $0.id == id }?.car_screen
         show(.upload(id))
     }
 
@@ -418,7 +466,9 @@ struct UserSeriesView: View {
                 }
                 parentID = parent.id
             }
-            let id = try await ServiceClient.shared.createSeries(parentID: parentID, title: title, author: author, uploadKey: uploadKey)
+            let id = try await ServiceClient.shared.createSeries(parentID: parentID, title: title, author: author,
+                                                                 uploadKey: uploadKey,
+                                                                 carScreen: destination == .car ? creationCarScreen : nil)
             try await refresh()
             showDetails(id)
         }
@@ -447,17 +497,21 @@ struct UserSeriesView: View {
         }
     }
 
-    private func upload(to id: String) async {
+    private func upload(to item: UploadedSeries, screen: CarWallpaperUploadScreen?) async {
         await perform {
+            if item.parent_id == GalleryCategory.carWallpapers.id, screen == nil {
+                message = "请先选择车机屏幕。"
+                return
+            }
             var failures: [SelectedSeriesPhoto] = []
             var lastError: String?
             let batch = photos
             for (index, photo) in batch.enumerated() {
                 message = "正在提交第 \(index + 1) / \(batch.count) 张…"
                 do {
-                    let data = try await imageData(photo.provider)
+                    let data = try await imageData(photo.provider, screen: screen)
                     let filename = "wallpaper-\(UUID().uuidString.prefix(8)).jpg"
-                    try await ServiceClient.shared.uploadSeriesPhoto(data, filename: filename, seriesID: id)
+                    try await ServiceClient.shared.uploadSeriesPhoto(data, filename: filename, seriesID: item.id, carScreen: screen)
                 } catch {
                     failures.append(photo)
                     lastError = error.localizedDescription
@@ -467,34 +521,58 @@ struct UserSeriesView: View {
             let succeeded = batch.count - failures.count
             if failures.isEmpty {
                 try await refresh()
-                show(.detail(id))
-                message = series.first(where: { $0.id == id })?.isPublic == true
+                show(.detail(item.id))
+                message = series.first(where: { $0.id == item.id })?.isPublic == true
                     ? "已上传 \(succeeded) 张壁纸，现已公开。"
                     : "已上传 \(succeeded) 张壁纸。系列上架后会显示。"
             } else {
+                if succeeded > 0 && screen != nil { try? await refresh() }
                 message = "已提交 \(succeeded) 张，\(failures.count) 张可重试。\(lastError ?? "")"
             }
         }
     }
 
-    private func imageData(_ provider: NSItemProvider) async throws -> Data {
+    private func imageData(_ provider: NSItemProvider, screen: CarWallpaperUploadScreen?) async throws -> Data {
+        let type = screen == nil ? UTType.image.identifier : provider.registeredTypeIdentifiers.first {
+            UTType($0)?.conforms(to: .image) == true
+        } ?? UTType.image.identifier
         let raw: Data = try await withCheckedThrowingContinuation { continuation in
-            provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, error in
+            provider.loadDataRepresentation(forTypeIdentifier: type) { data, error in
                 if let data { continuation.resume(returning: data) }
                 else { continuation.resume(throwing: error ?? CocoaError(.fileReadCorruptFile)) }
             }
         }
+        guard let source = CGImageSourceCreateWithData(raw as CFData, nil) else { throw CocoaError(.fileReadCorruptFile) }
+        if let screen {
+            guard let size = SelectedSeriesPhoto.pixelSize(of: source) else { throw CocoaError(.fileReadCorruptFile) }
+            guard size == screen.size else { throw UploadSizeMismatch(screen: screen, size: size) }
+        }
+        let maxDimension = screen.map { Int(max($0.size.width, $0.size.height)) } ?? 4096
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 4096,
+            kCGImageSourceThumbnailMaxPixelSize: maxDimension,
         ]
-        guard let source = CGImageSourceCreateWithData(raw as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-              let jpeg = UIImage(cgImage: image).jpegData(compressionQuality: 0.92) else {
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        if let screen {
+            let size = CGSize(width: image.width, height: image.height)
+            guard size == screen.size else { throw UploadSizeMismatch(screen: screen, size: size) }
+        }
+        guard let jpeg = UIImage(cgImage: image).jpegData(compressionQuality: 0.92) else {
             throw CocoaError(.fileReadCorruptFile)
         }
         return jpeg
+    }
+
+    private struct UploadSizeMismatch: LocalizedError {
+        let screen: CarWallpaperUploadScreen
+        let size: CGSize
+
+        var errorDescription: String? {
+            "\(screen.requirement)所选图片为 \(Int(size.width)) × \(Int(size.height)) 像素。"
+        }
     }
 }
 
@@ -578,6 +656,14 @@ private struct SelectedSeriesPhoto: Identifiable {
         let height: Int?
     }
 
+    static func pixelSize(of source: CGImageSource) -> CGSize? {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        guard let width = properties?[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties?[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        let orientation = properties?[kCGImagePropertyOrientation] as? Int ?? 1
+        return (5...8).contains(orientation) ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    }
+
     func thumbnail() async -> Thumbnail? {
         let type = provider.registeredTypeIdentifiers.first { identifier in
             UTType(identifier)?.conforms(to: .image) == true
@@ -597,15 +683,11 @@ private struct SelectedSeriesPhoto: Identifiable {
                     continuation.resume(returning: nil)
                     return
                 }
-                let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-                let width = properties?[kCGImagePropertyPixelWidth] as? Int
-                let height = properties?[kCGImagePropertyPixelHeight] as? Int
-                let orientation = properties?[kCGImagePropertyOrientation] as? Int ?? 1
-                let rotated = (5...8).contains(orientation)
+                let size = Self.pixelSize(of: source)
                 continuation.resume(returning: Thumbnail(
                     image: UIImage(cgImage: image),
-                    width: rotated ? height : width,
-                    height: rotated ? width : height
+                    width: size.map { Int($0.width) },
+                    height: size.map { Int($0.height) }
                 ))
             }
         }
@@ -632,12 +714,14 @@ private struct SelectedSeriesThumbnail: View {
 
 struct SeriesPhotoPicker: UIViewControllerRepresentable {
     var selectionLimit = 20
+    var preservesOriginal = false
     let onPick: ([NSItemProvider]) -> Void
 
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var configuration = PHPickerConfiguration()
         configuration.filter = .images
         configuration.selectionLimit = selectionLimit
+        if preservesOriginal { configuration.preferredAssetRepresentationMode = .current }
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = context.coordinator
         return picker

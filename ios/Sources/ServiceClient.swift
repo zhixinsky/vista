@@ -189,19 +189,23 @@ actor ServiceClient {
         return try JSONDecoder().decode(Feed.self, from: data).items
     }
 
-    func createSeries(parentID: String?, title: String, author: String, uploadKey: UUID) async throws -> String {
+    func createSeries(parentID: String?, title: String, author: String, uploadKey: UUID,
+                      carScreen: CarWallpaperUploadScreen? = nil) async throws -> String {
         struct Result: Decodable { let id: String }
         var fields = ["title": title, "author": author, "upload_key": uploadKey.uuidString.lowercased()]
         if let parentID { fields["parent_id"] = parentID }
+        if let carScreen { fields["car_screen"] = carScreen.rawValue }
         let body = try JSONEncoder().encode(fields)
         let data = try await seriesRequest("", method: "POST", body: body, contentType: "application/json")
         return try JSONDecoder().decode(Result.self, from: data).id
     }
 
-    func uploadSeriesPhoto(_ photo: Data, filename: String, seriesID: String) async throws {
+    func uploadSeriesPhoto(_ photo: Data, filename: String, seriesID: String,
+                           carScreen: CarWallpaperUploadScreen? = nil) async throws {
         let boundary = "CarVista-\(UUID().uuidString)"
         var body = Data()
-        let fields = ["series_id": seriesID]
+        var fields = ["series_id": seriesID]
+        if let carScreen { fields["car_screen"] = carScreen.rawValue }
         for (name, value) in fields {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
         }

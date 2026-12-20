@@ -152,11 +152,8 @@ struct CarWallpaperGalleryPicker: View {
                         }
                     }
                 }
-                Button { uploading = true } label: {
-                    Image(systemName: "square.and.arrow.up")
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("上传壁纸")
+                GalleryUploadButton { uploading = true }
+                    .accessibilityIdentifier("gallery.car.upload")
             }
             .padding(.horizontal, compactCategories ? 16 : nil)
             .disabled(download != nil)

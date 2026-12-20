@@ -477,19 +477,27 @@ struct GallerySeriesBar: View {
                 }
             }
             if let upload {
-                Button(action: upload) {
-                    Text("上传壁纸")
-                        .font(.caption.weight(.semibold))
-                        .fixedSize()
-                        .padding(.horizontal, 8)
-                        .frame(minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
-                .padding(.trailing, 8)
-                .accessibilityIdentifier("gallery.series.upload")
+                GalleryUploadButton(action: upload)
+                    .padding(.trailing, 8)
+                    .accessibilityIdentifier("gallery.series.upload")
             }
         }
+    }
+}
+
+struct GalleryUploadButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text("上传壁纸")
+                .font(.caption.weight(.semibold))
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.accentColor)
     }
 }
 
