@@ -220,21 +220,11 @@ struct WallpaperGalleryView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("搜索")
-            galleryPlaceholder("筛选", icon: "slider.horizontal.3")
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 12)
         .background(Color(uiColor: .systemBackground))
-    }
-
-    private func galleryPlaceholder(_ title: String, icon: String) -> some View {
-        Button(action: {}) {
-            HeaderGlassIcon(systemName: icon)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .disabled(true)
     }
 
     private var categoryBar: some View {
