@@ -323,6 +323,7 @@ struct SeriesGroup: Decodable, Identifiable, Hashable {
 struct SeriesGalleryView: View {
     let category: GalleryCategory
     let use: (GalleryPick) -> Void
+    let compactCategories: Bool
     @Binding var focusGroupID: String?
     @EnvironmentObject private var model: WorkshopModel
     @State private var groups: [SeriesGroup]
@@ -331,9 +332,11 @@ struct SeriesGalleryView: View {
     @State private var problem: String?
     @State private var showingUpload = false
 
-    init(category: GalleryCategory, use: @escaping (GalleryPick) -> Void, focusGroupID: Binding<String?> = .constant(nil)) {
+    init(category: GalleryCategory, use: @escaping (GalleryPick) -> Void,
+         focusGroupID: Binding<String?> = .constant(nil), compactCategories: Bool = false) {
         self.category = category
         self.use = use
+        self.compactCategories = compactCategories
         _focusGroupID = focusGroupID
         _groups = State(initialValue: GalleryCategory.savedSeriesGroups(category.id))
     }
@@ -393,7 +396,8 @@ struct SeriesGalleryView: View {
 
     private var seriesBar: some View {
         GallerySeriesBar(groups: visibleGroups, selectedID: selected?.id,
-                         select: { selectedID = $0 }, upload: { showingUpload = true })
+                         select: { selectedID = $0 }, upload: { showingUpload = true },
+                         compactCategories: compactCategories)
     }
 
     private func reload() async {
@@ -416,36 +420,60 @@ struct SeriesGalleryView: View {
     }
 }
 
+struct GalleryCategoryPill: View {
+    let title: String
+    let selected: Bool
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 13, weight: selected ? .semibold : .medium))
+            .foregroundStyle(selected ? CanvasTheme.accent : Color(uiColor: .secondaryLabel))
+            .lineLimit(1)
+            .padding(.horizontal, 11)
+            .frame(minHeight: 28)
+            .background(selected ? CanvasTheme.accent.opacity(0.12) : Color(uiColor: .tertiarySystemFill),
+                        in: Capsule())
+    }
+}
+
 struct GallerySeriesBar: View {
     let groups: [SeriesGroup]
     let selectedID: String?
     let select: (String) -> Void
     var upload: (() -> Void)? = nil
+    var compactCategories = false
 
     var body: some View {
         HStack(spacing: 8) {
             ScrollViewReader { reader in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: compactCategories ? 8 : 6) {
                         ForEach(groups) { group in
                             let isSelected = selectedID == group.id
                             Button { select(group.id) } label: {
-                                Text(group.title)
-                                    .font(.caption.weight(isSelected ? .semibold : .medium))
-                                    .foregroundStyle(isSelected ? Color.white : Color.primary)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 12)
-                                    .frame(minHeight: 32)
-                                    .background(isSelected ? Color.accentColor : Color(uiColor: .tertiarySystemFill), in: Capsule())
+                                if compactCategories {
+                                    GalleryCategoryPill(title: group.title, selected: isSelected)
+                                } else {
+                                    Text(group.title)
+                                        .font(.caption.weight(isSelected ? .semibold : .medium))
+                                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 12)
+                                        .frame(minHeight: 32)
+                                        .background(isSelected ? Color.accentColor : Color(uiColor: .tertiarySystemFill), in: Capsule())
+                                }
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                             .id(group.id)
                         }
-                    }.padding(.leading, 12)
+                    }.padding(.leading, compactCategories ? 16 : 12)
                 }
                 .onCompatibleChange(of: selectedID) { _, id in
                     if let id { reader.scrollTo(id, anchor: .center) }
+                }
+                .onAppear {
+                    if compactCategories, let selectedID { reader.scrollTo(selectedID, anchor: .center) }
                 }
             }
             if let upload {

@@ -91,7 +91,7 @@ struct CanvasHomeView: View {
                     guard let first = photos.first else { return }
                     galleryImport = GalleryImport(data: first.data, source: "car_wallpapers", carPhotos: photos)
                     tab = .wallpaper
-                }, source: $gallerySource, focusSeriesGroupID: $gallerySeriesGroupID)
+                }, source: $gallerySource, focusSeriesGroupID: $gallerySeriesGroupID, showsGalleryHeader: true)
             }
             .tabItem { Label("图库", systemImage: "photo.stack") }.tag(Tab.gallery)
 

@@ -5,14 +5,21 @@ private let carWallpaperPageSize = 12
 
 struct CarWallpaperGalleryPicker: View {
     var allowsDual = true
+    var compactCategories = false
     let use: ([GalleryPick]) -> Void
 
     private struct SectionChoice: Decodable, Hashable, Identifiable {
         let id: String
         let title: String
         let cadillac: Bool?
+        let legacyGroupID: String?
 
-        static let empty = Self(id: "", title: "", cadillac: nil)
+        static let empty = Self(id: "", title: "", cadillac: nil, legacyGroupID: nil)
+
+        enum CodingKeys: String, CodingKey {
+            case id, title, cadillac
+            case legacyGroupID = "legacy_group_id"
+        }
     }
 
     private struct SectionFeed: Decodable { let items: [SectionChoice] }
@@ -54,20 +61,12 @@ struct CarWallpaperGalleryPicker: View {
     }
 
     private var legacyGroups: [SeriesGroup] {
-        let pairedSections = Set(sections.map(\.id))
+        let pairedGroupIDs = Set(sections.compactMap(\.legacyGroupID))
+        let pairedTitles = Set(sections.filter { $0.legacyGroupID == nil }.map(\.title))
         return groups.filter { group in
             guard group.hidden == 0 else { return false }
             guard group.id.hasPrefix("nas-") else { return true }
-
-            let title = group.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            switch title {
-            case "buick", "bucik", "别克":
-                return !pairedSections.contains("buick")
-            case "cadillac", "凯迪拉克":
-                return !pairedSections.contains("cadillac")
-            default:
-                return true
-            }
+            return !pairedGroupIDs.contains(group.id) && !pairedTitles.contains(group.title)
         }
     }
     private var legacyGroup: SeriesGroup? {
@@ -85,17 +84,21 @@ struct CarWallpaperGalleryPicker: View {
             HStack {
                 ScrollViewReader { reader in
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: compactCategories ? 8 : 6) {
                             ForEach(sectionLinks) { item in
                                 let selected = item.id == selectedContentID
                                 Button { selectedSectionID = item.id } label: {
-                                    Text(item.title).font(.subheadline.weight(.medium))
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 12)
-                                        .frame(minHeight: 34)
-                                        .foregroundStyle(selected ? Color.white : .primary)
-                                        .background(selected ? CanvasTheme.accent : Color(uiColor: .tertiarySystemFill),
-                                                    in: Capsule())
+                                    if compactCategories {
+                                        GalleryCategoryPill(title: item.title, selected: selected)
+                                    } else {
+                                        Text(item.title).font(.subheadline.weight(.medium))
+                                            .lineLimit(1)
+                                            .padding(.horizontal, 12)
+                                            .frame(minHeight: 34)
+                                            .foregroundStyle(selected ? Color.white : .primary)
+                                            .background(selected ? CanvasTheme.accent : Color(uiColor: .tertiarySystemFill),
+                                                        in: Capsule())
+                                    }
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityAddTraits(selected ? .isSelected : [])
@@ -106,6 +109,11 @@ struct CarWallpaperGalleryPicker: View {
                     .onCompatibleChange(of: selectedSectionID) { _, id in
                         if let id { reader.scrollTo(id, anchor: .center) }
                     }
+                    .onAppear {
+                        if compactCategories, !selectedContentID.isEmpty {
+                            reader.scrollTo(selectedContentID, anchor: .center)
+                        }
+                    }
                 }
                 Button { uploading = true } label: {
                     Image(systemName: "square.and.arrow.up")
@@ -113,7 +121,7 @@ struct CarWallpaperGalleryPicker: View {
                 }
                 .accessibilityLabel("上传壁纸")
             }
-            .padding(.horizontal)
+            .padding(.horizontal, compactCategories ? 16 : nil)
             .disabled(download != nil)
             if let problem = sectionProblem ?? problem {
                 Text(problem).font(.footnote).foregroundStyle(.secondary)
@@ -210,9 +218,12 @@ struct CarWallpaperGalleryPicker: View {
             }
         }
         .refreshable {
-            let selected = section
+            let selectedID = section.id
             await reloadSections()
-            if section.id == selected.id { await reloadPairs(selected) }
+            await reloadGroups()
+            if !selectedID.isEmpty, section.id == selectedID, legacyGroup == nil {
+                await reloadPairs(section)
+            }
         }
         .overlay {
             if download != nil {

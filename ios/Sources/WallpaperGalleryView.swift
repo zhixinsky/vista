@@ -104,6 +104,7 @@ struct WallpaperGalleryView: View {
     let use: (GalleryPick) -> Void
     let useCarPhotos: ([GalleryPick]) -> Void
     let allowsCarDual: Bool
+    let showsGalleryHeader: Bool
     @Binding var source: Source
     @Binding var focusSeriesGroupID: String?
     @Environment(\.scenePhase) private var scenePhase
@@ -112,10 +113,11 @@ struct WallpaperGalleryView: View {
     @EnvironmentObject private var model: WorkshopModel
     init(use: @escaping (GalleryPick) -> Void, useCarPhotos: @escaping ([GalleryPick]) -> Void,
          source: Binding<Source>, focusSeriesGroupID: Binding<String?> = .constant(nil),
-         allowsCarDual: Bool = true) {
+         allowsCarDual: Bool = true, showsGalleryHeader: Bool = false) {
         self.use = use
         self.useCarPhotos = useCarPhotos
         self.allowsCarDual = allowsCarDual
+        self.showsGalleryHeader = showsGalleryHeader
         _source = source
         _focusSeriesGroupID = focusSeriesGroupID
     }
@@ -127,17 +129,21 @@ struct WallpaperGalleryView: View {
 
     var body: some View {
         Group {
-            if visibleSources.isEmpty {
-                CompatibleEmptyState("暂无分类", systemImage: "rectangle.stack")
+            if showsGalleryHeader {
+                if #available(iOS 16, *) {
+                    galleryContent.toolbar(.hidden, for: .navigationBar)
+                } else {
+                    galleryContent.navigationBarHidden(true)
+                }
             } else {
-                galleryPages
+                galleryContent
+                    .navigationTitle("图库")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .compatibleNavigationBarVisible()
+                    .compatibleNavigationBarBackground(Color(uiColor: .systemBackground))
+                    .background(GalleryNavigationBarLineHider())
             }
         }
-        .navigationTitle("图库")
-        .navigationBarTitleDisplayMode(.inline)
-        .compatibleNavigationBarVisible()
-        .compatibleNavigationBarBackground(Color(uiColor: .systemBackground))
-        .background(GalleryNavigationBarLineHider())
         .onAppear {
             galleryVisible = true
             if !visibleSources.contains(source) { source = visibleSources.first ?? .stock }
@@ -155,56 +161,119 @@ struct WallpaperGalleryView: View {
         }
     }
 
-    private var galleryPages: some View {
+    private var galleryContent: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(visibleSources) { item in
-                            Button { source = item } label: {
-                                Text(item.rawValue)
-                                    .font(.subheadline.weight(source == item ? .semibold : .regular))
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .foregroundStyle(source == item ? Color.white : Color.primary)
-                                    .background(source == item ? CanvasTheme.accent : Color(uiColor: .secondarySystemFill), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("gallery.\(item.key)")
-                            .accessibilityAddTraits(source == item ? .isSelected : [])
-                            .id(item)
-                        }
+            if showsGalleryHeader { galleryTitleBar }
+            if visibleSources.isEmpty {
+                CompatibleEmptyState("暂无分类", systemImage: "rectangle.stack")
+            } else {
+                categoryBar
+                TabView(selection: $source) {
+                    ForEach(visibleSources) { category in
+                        categoryPage(category).tag(category)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
                 }
-                .background(.background)
-                .onAppear { proxy.scrollTo(source, anchor: .center) }
-                .onCompatibleChange(of: source) { _, value in
-                    withAnimation { proxy.scrollTo(value, anchor: .center) }
-                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            TabView(selection: $source) {
-                ForEach(visibleSources) { category in
-                    categoryPage(category).tag(category)
+        }
+    }
+
+    private var galleryTitleBar: some View {
+        HStack(spacing: 0) {
+            Text("图库")
+                .font(.largeTitle.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            galleryPlaceholder("搜索", icon: "magnifyingglass")
+            galleryPlaceholder("筛选", icon: "slider.horizontal.3")
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
+        .background(Color(uiColor: .systemBackground))
+    }
+
+    private func galleryPlaceholder(_ title: String, icon: String) -> some View {
+        Button(action: {}) {
+            Image(systemName: icon)
+                .font(.system(size: 20))
+                .foregroundStyle(Color.primary)
+                .frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .disabled(true)
+    }
+
+    private var categoryBar: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: showsGalleryHeader ? 16 : 8) {
+                    ForEach(visibleSources) { item in
+                        Button { source = item } label: {
+                            categoryLabel(item)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("gallery.\(item.key)")
+                        .accessibilityAddTraits(source == item ? .isSelected : [])
+                        .id(item)
+                    }
                 }
+                .padding(.horizontal, showsGalleryHeader ? 16 : 12)
+                .padding(.vertical, showsGalleryHeader ? 0 : 8)
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.background)
+            .onAppear { proxy.scrollTo(source, anchor: .center) }
+            .onCompatibleChange(of: source) { _, value in
+                withAnimation { proxy.scrollTo(value, anchor: .center) }
+            }
+        }
+        .padding(.bottom, showsGalleryHeader ? 10 : 0)
+    }
+
+    @ViewBuilder
+    private func categoryLabel(_ item: Source) -> some View {
+        let selected = source == item
+        if showsGalleryHeader {
+            Text(item.rawValue)
+                .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? CanvasTheme.accent : Color.secondary)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.bottom, 8)
+                .overlay(alignment: .bottom) {
+                    if selected {
+                        Capsule()
+                            .fill(CanvasTheme.accent)
+                            .frame(height: 3)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(minHeight: 32)
+                .contentShape(Rectangle())
+        } else {
+            Text(item.rawValue)
+                .font(.subheadline.weight(selected ? .semibold : .regular))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .foregroundStyle(selected ? Color.white : Color.primary)
+                .background(selected ? CanvasTheme.accent : Color(uiColor: .secondarySystemFill), in: Capsule())
         }
     }
 
     @ViewBuilder
     private func categoryPage(_ category: Source) -> some View {
         switch category.id == Source.carWallpapers.id ? Source.carWallpapers.kind : category.kind {
-        case "car_wallpapers": CarWallpaperGalleryPicker(allowsDual: allowsCarDual, use: useCarPhotos)
+        case "car_wallpapers":
+            CarWallpaperGalleryPicker(allowsDual: allowsCarDual, compactCategories: showsGalleryHeader, use: useCarPhotos)
         case "stock": ServerWallpaperGalleryView(category: category, use: use)
         case "share": SharedWallpaperGalleryView(use: use)
         case "bing": BingWallpaperGalleryView(use: use)
         case "commons": CommonsWallpaperGalleryView(use: use)
         case "buick": BuickWallpaperGalleryView(use: use)
         case "test": ServerWallpaperGalleryView(category: category, use: use)
-        case "series": SeriesGalleryView(category: category, use: use, focusGroupID: $focusSeriesGroupID)
+        case "series":
+            SeriesGalleryView(category: category, use: use, focusGroupID: $focusSeriesGroupID,
+                              compactCategories: showsGalleryHeader)
         default: ServerWallpaperGalleryView(category: category, use: use)
         }
     }
