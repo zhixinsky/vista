@@ -54,7 +54,21 @@ struct CarWallpaperGalleryPicker: View {
     }
 
     private var legacyGroups: [SeriesGroup] {
-        groups.filter { $0.hidden == 0 }
+        let pairedSections = Set(sections.map(\.id))
+        return groups.filter { group in
+            guard group.hidden == 0 else { return false }
+            guard group.id.hasPrefix("nas-") else { return true }
+
+            let title = group.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            switch title {
+            case "buick", "bucik", "别克":
+                return !pairedSections.contains("buick")
+            case "cadillac", "凯迪拉克":
+                return !pairedSections.contains("cadillac")
+            default:
+                return true
+            }
+        }
     }
     private var legacyGroup: SeriesGroup? {
         if let group = legacyGroups.first(where: { $0.id == selectedSectionID }) { return group }
