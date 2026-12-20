@@ -200,12 +200,25 @@ struct GallerySearchView: View {
     }
 
     private var suggestedSearches: [String] {
+        let sharedWallpapers = results.compactMap { result -> SharedWallpaper? in
+            if case .shared(let wallpaper) = result.media { return wallpaper }
+            return nil
+        }
+        let sharedTitles = sharedWallpapers.sorted { first, second in
+            if (first.pinned == true) != (second.pinned == true) { return first.pinned == true }
+            return first.likes > second.likes
+        }.map(\.title)
+        let wallpaperTitles = sharedTitles + results.map(\.title)
+        let seriesTitles = seriesEntries.map(\.title).filter { !["默认", "默认系列", "未分组"].contains($0) }
         var seen = Set<String>()
-        let titles = seriesEntries.map(\.title).filter { !["默认", "默认系列", "未分组"].contains($0) }
-        return Array((titles + categories.map(\.title)).filter {
-            let key = GallerySearchResult.normalized($0)
-            return !key.isEmpty && seen.insert(key).inserted
-        }.prefix(6))
+        var suggestions: [String] = []
+        for title in wallpaperTitles + seriesTitles + categories.map(\.title) {
+            let key = GallerySearchResult.normalized(title)
+            guard key.contains(where: \.isLetter), seen.insert(key).inserted else { continue }
+            suggestions.append(title)
+            if suggestions.count == 6 { break }
+        }
+        return suggestions
     }
 
     private var matches: [GallerySearchResult] {
@@ -312,13 +325,13 @@ struct GallerySearchView: View {
                             Spacer()
                             Button("清空") { recentSearchData = Data() }.font(.subheadline)
                         }
-                        keywordGrid(recentSearches, recent: true)
+                        keywordRow(recentSearches, recent: true)
                     }
                 }
                 if !suggestedSearches.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("热门搜索").font(.headline)
-                        keywordGrid(suggestedSearches)
+                        keywordRow(suggestedSearches)
                     }
                 }
                 VStack(alignment: .leading, spacing: 10) {
@@ -334,31 +347,41 @@ struct GallerySearchView: View {
         .modifier(GallerySearchKeyboardDismissal())
     }
 
-    private func keywordGrid(_ keywords: [String], recent: Bool = false) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8, alignment: .leading)],
-                  alignment: .leading, spacing: 8) {
-            ForEach(keywords, id: \.self) { keyword in
-                let featured = !recent && keyword == keywords.first
-                Button {
-                    query = keyword
-                    searchFocused = false
-                    rememberSearch(keyword)
-                } label: {
-                    Text(keyword)
-                        .font(.subheadline.weight(featured ? .semibold : .medium))
-                        .lineLimit(1)
-                        .foregroundStyle(featured ? CanvasTheme.accent : Color.primary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(featured ? CanvasTheme.accent.opacity(0.12) : Color(uiColor: .tertiarySystemFill),
-                                    in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    if recent {
-                        Button(role: .destructive) { removeRecentSearch(keyword) } label: {
-                            Label("删除", systemImage: "trash")
-                        }
+    @ViewBuilder
+    private func keywordRow(_ keywords: [String], recent: Bool = false) -> some View {
+        if #available(iOS 16, *) {
+            GalleryKeywordLayout {
+                keywordButtons(keywords, recent: recent)
+            }
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) { keywordButtons(keywords, recent: recent) }
+            }
+        }
+    }
+
+    private func keywordButtons(_ keywords: [String], recent: Bool) -> some View {
+        ForEach(keywords, id: \.self) { keyword in
+            let featured = !recent && keyword == keywords.first
+            Button {
+                query = keyword
+                searchFocused = false
+                rememberSearch(keyword)
+            } label: {
+                Text(keyword)
+                    .font(.subheadline.weight(featured ? .semibold : .medium))
+                    .lineLimit(1)
+                    .foregroundStyle(featured ? CanvasTheme.accent : Color.primary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(featured ? CanvasTheme.accent.opacity(0.12) : Color(uiColor: .tertiarySystemFill),
+                                in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                if recent {
+                    Button(role: .destructive) { removeRecentSearch(keyword) } label: {
+                        Label("删除", systemImage: "trash")
                     }
                 }
             }
@@ -598,6 +621,46 @@ struct GallerySearchView: View {
         } catch {
             if !Task.isCancelled { importFailed = true }
         }
+    }
+}
+
+@available(iOS 16, *)
+private struct GalleryKeywordLayout: Layout {
+    private let spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrangement(subviews, width: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames = arrangement(subviews, width: bounds.width).frames
+        for (subview, frame) in zip(subviews, frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func arrangement(_ subviews: Subviews, width: CGFloat) -> (frames: [CGRect], size: CGSize) {
+        var frames: [CGRect] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+        for subview in subviews {
+            let idealSize = subview.sizeThatFits(.unspecified)
+            let size = idealSize.width <= width ? idealSize :
+                subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if x > 0, x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            usedWidth = max(usedWidth, x + size.width)
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + spacing
+        }
+        return (frames, CGSize(width: usedWidth, height: y + rowHeight))
     }
 }
 
