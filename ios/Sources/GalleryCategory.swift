@@ -64,7 +64,7 @@ struct GalleryCategory: Codable, Identifiable, Hashable {
         }
         var request = URLRequest(url: url, timeoutInterval: 12)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await GalleryAccess.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
         let items = try JSONDecoder().decode(AssetFeed.self, from: data).items.map {
             CatalogItem(id: $0.id, title: $0.title, remote: $0)
@@ -77,7 +77,7 @@ struct GalleryCategory: Codable, Identifiable, Hashable {
         CatalogLibrary.savedAssets(id)
     }
     static var cached: [Self] {
-        guard let data = UserDefaults.standard.data(forKey: "CarVistaGalleryCategories"),
+        guard let data = CatalogLibrary.savedData("gallery-categories"),
               let items = try? JSONDecoder().decode([Self].self, from: data) else { return allCases }
         return items
     }
@@ -87,11 +87,11 @@ struct GalleryCategory: Codable, Identifiable, Hashable {
         var request = URLRequest(url: ServiceGate.join("v1/gallery/categories"), timeoutInterval: 12)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await GalleryAccess.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
             let items = try JSONDecoder().decode(Feed.self, from: data).items
             guard Set(items.map(\.id)).count == items.count else { return nil }
-            UserDefaults.standard.set(try JSONEncoder().encode(items), forKey: "CarVistaGalleryCategories")
+            CatalogLibrary.rememberData(try JSONEncoder().encode(items), name: "gallery-categories")
             return items
         } catch { return nil }
     }
@@ -102,7 +102,7 @@ struct GalleryCategory: Codable, Identifiable, Hashable {
         var request = URLRequest(url: ServiceGate.join(endpoint), timeoutInterval: 12)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await GalleryAccess.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return cachedSeriesGroups(parentID) }
             let items = try JSONDecoder().decode(SeriesGroupFeed.self, from: data).items
             CatalogLibrary.rememberData(data, name: "series-\(parentID)")
@@ -227,6 +227,9 @@ struct ServerWallpaperGalleryView: View {
             }.padding(16).frame(maxWidth: 720).frame(maxWidth: .infinity)
         }
         .task(id: category.id) { await reload() }
+        .onReceive(NotificationCenter.default.publisher(for: GalleryAccess.activated)) { _ in
+            Task { await reload() }
+        }
         .refreshable {
             await onRefresh?()
             await reload()
@@ -391,6 +394,9 @@ struct SeriesGalleryView: View {
             UserSeriesView(creationParentID: category.id)
         }
         .task(id: category.id) { await reload() }
+        .onReceive(NotificationCenter.default.publisher(for: GalleryAccess.activated)) { _ in
+            Task { await reload() }
+        }
         .onCompatibleChange(of: focusGroupID) { _, _ in applyFocus() }
     }
 

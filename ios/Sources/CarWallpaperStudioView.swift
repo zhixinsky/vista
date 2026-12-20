@@ -38,7 +38,7 @@ enum CarWallpaperGalleryCatalog {
     static func sections() async throws -> [SectionChoice] {
         var request = URLRequest(url: ServiceGate.join("v1/car-wallpaper/gallery/pair-groups"), timeoutInterval: 12)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await GalleryAccess.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         let feed = try JSONDecoder().decode(SectionFeed.self, from: data)
         try Task.checkCancellation()
@@ -53,7 +53,7 @@ enum CarWallpaperGalleryCatalog {
 
     static func pairs(_ section: SectionChoice) async throws -> [Pair] {
         let url = ServiceGate.join("v1/car-wallpaper/gallery/pairs/\(section.id)")
-        let (data, response) = try await URLSession.shared.data(from: url)
+        let (data, response) = try await GalleryAccess.data(for: URLRequest(url: url, timeoutInterval: 20))
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         let feed = try JSONDecoder().decode(PairFeed.self, from: data)
         try Task.checkCancellation()
@@ -175,6 +175,14 @@ struct CarWallpaperGalleryPicker: View {
         }
         .task { await reloadSections() }
         .task { await reloadGroups() }
+        .onReceive(NotificationCenter.default.publisher(for: GalleryAccess.activated)) { _ in
+            Task {
+                await reloadSections()
+                await reloadGroups()
+                if legacyGroup == nil && !section.id.isEmpty { await reloadPairs(section) }
+                catalogRevision += 1
+            }
+        }
         .task(id: selectedContentID) {
             problem = nil
             visiblePairCount = carWallpaperPageSize

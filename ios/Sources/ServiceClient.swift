@@ -674,7 +674,7 @@ enum KeychainStore {
         return value
     }
 
-    static func write(_ account: String, _ value: String) {
+    static func write(_ account: String, _ value: String, thisDeviceOnly: Bool = false) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -684,6 +684,9 @@ enum KeychainStore {
         if SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecItemNotFound {
             var insert = query
             insert[kSecValueData as String] = data
+            if thisDeviceOnly {
+                insert[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            }
             SecItemAdd(insert as CFDictionary, nil)
         }
     }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
+import CryptoKit
 import SwiftUI
 import UIKit
 
@@ -86,6 +87,8 @@ enum CatalogLibrary {
 
     static func originalData(_ item: CatalogItem) async throws -> Data {
         let asset = item.remote
+        let remote = ServiceClient.publicURL(asset.originalURL)
+        if GalleryAccess.protects(remote) { return try await protectedOriginal(remote) }
         let ext = asset.originalURL.pathExtension.isEmpty ? "jpg" : asset.originalURL.pathExtension
         let file = try await cachedFile(ServiceClient.publicURL(asset.originalURL), name: fileName("original", asset, ext))
         return try Data(contentsOf: file)
@@ -97,7 +100,7 @@ enum CatalogLibrary {
         var request = URLRequest(url: url, timeoutInterval: 12)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await GalleryAccess.data(for: request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
             return try JSONDecoder().decode(Feed.self, from: data).items.map {
                 CatalogItem(id: $0.id, title: $0.title, remote: $0)
@@ -134,6 +137,7 @@ enum CatalogLibrary {
 
     static func cachedOriginalData(_ url: URL) async throws -> Data {
         let remote = ServiceClient.publicURL(url)
+        if GalleryAccess.protects(remote) { return try await protectedOriginal(remote) }
         let file = try await cachedFile(remote, name: imageName(remote))
         let data = try Data(contentsOf: file)
         guard UIImage(data: data)?.cgImage != nil else {
@@ -149,14 +153,50 @@ enum CatalogLibrary {
         return UIImage(contentsOfFile: file.path)
     }
 
+    private static func protectedOriginal(_ url: URL) async throws -> Data {
+        let (data, response) = try await GalleryAccess.data(for: URLRequest(url: url, timeoutInterval: 30))
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              UIImage(data: data)?.cgImage != nil else { throw URLError(.cannotDecodeContentData) }
+        return data
+    }
+
+    private static let cacheKeyLock = NSLock()
+
+    private static func cacheKey(create: Bool) -> SymmetricKey? {
+        cacheKeyLock.lock()
+        defer { cacheKeyLock.unlock() }
+        let account = "catalog_cache_key"
+        if let value = KeychainStore.read(account), let bytes = Data(base64Encoded: value), bytes.count == 32 {
+            return SymmetricKey(data: bytes)
+        }
+        guard create else { return nil }
+        let key = SymmetricKey(size: .bits256)
+        let encoded = key.withUnsafeBytes { Data($0).base64EncodedString() }
+        KeychainStore.write(account, encoded, thisDeviceOnly: true)
+        return KeychainStore.read(account) == encoded ? key : nil
+    }
+
+    static func removeLegacyLists() {
+        UserDefaults.standard.removeObject(forKey: "CarVistaGalleryCategories")
+        guard let folder = try? directory(),
+              let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return }
+        for file in files where file.pathExtension == "json" {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
     static func rememberData(_ data: Data, name: String) {
-        guard let url = listFile(name) else { return }
-        try? data.write(to: url, options: .atomic)
+        guard let url = listFile(name), let key = cacheKey(create: true),
+              let sealed = try? AES.GCM.seal(data, using: key, authenticating: Data(url.lastPathComponent.utf8)),
+              let encrypted = sealed.combined else { return }
+        try? encrypted.write(to: url, options: [.atomic, .completeFileProtection])
     }
 
     static func savedData(_ name: String) -> Data? {
-        guard let url = listFile(name) else { return nil }
-        return try? Data(contentsOf: url)
+        guard let url = listFile(name), let key = cacheKey(create: false),
+              let encrypted = try? Data(contentsOf: url),
+              let sealed = try? AES.GCM.SealedBox(combined: encrypted) else { return nil }
+        return try? AES.GCM.open(sealed, using: key, authenticating: Data(url.lastPathComponent.utf8))
     }
 
     private static func cached(_ collection: CatalogCollection) -> [CatalogItem] {
@@ -170,7 +210,7 @@ enum CatalogLibrary {
     private static func listFile(_ name: String) -> URL? {
         let safe = name.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
         guard !safe.isEmpty, let folder = try? directory() else { return nil }
-        return folder.appendingPathComponent("\(safe).json")
+        return folder.appendingPathComponent("\(safe).sealed")
     }
 
     private static func imageName(_ url: URL) -> String {
@@ -189,6 +229,13 @@ enum CatalogLibrary {
             try? FileManager.default.removeItem(at: destination)
         }
         let request = URLRequest(url: remote, timeoutInterval: 30)
+        if GalleryAccess.protects(remote) {
+            let (data, response) = try await GalleryAccess.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  UIImage(data: data)?.cgImage != nil else { throw URLError(.badServerResponse) }
+            try data.write(to: destination, options: [.atomic, .completeFileProtection])
+            return destination
+        }
         let (temporary, response) = try await URLSession.shared.download(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), imageFile(temporary) else {
             throw URLError(.badServerResponse)

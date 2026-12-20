@@ -42,6 +42,9 @@ struct BuickWallpaperGalleryView: View {
             }.frame(maxWidth: 720).padding(16).frame(maxWidth: .infinity)
         }
         .task { await catalog.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: GalleryAccess.activated)) { _ in
+            Task { await catalog.refresh() }
+        }
         .sheet(item: $selection) { wallpaper in
             CompatibleNavigation {
                 ScrollView {
