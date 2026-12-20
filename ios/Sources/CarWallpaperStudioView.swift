@@ -697,6 +697,58 @@ private struct CarWallpaperLogDocument: FileDocument {
     }
 }
 
+enum CarWallpaperPushSize {
+    struct Invalid: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    static func label(at index: Int, count: Int) -> String {
+        guard count == 2 else { return "当前壁纸" }
+        return index == 0 ? "浅色壁纸" : "深色壁纸"
+    }
+
+    static func require(_ photos: [MakerPhoto]) throws -> CGSize {
+        let sizes = try photos.enumerated().map { index, photo in
+            let title = label(at: index, count: photos.count)
+            do {
+                let source = try WallpaperRenderer.pixelSize(photo.url)
+                if let crop = photo.adjustment.pixelCrop {
+                    guard crop.fits(source) else { throw CocoaError(.fileReadCorruptFile) }
+                    return crop.rect.size
+                }
+                return photo.adjustment.turns.isMultiple(of: 2)
+                    ? source : CGSize(width: source.height, height: source.width)
+            } catch {
+                throw Invalid(message: "无法读取\(title)的尺寸，请重新选择或调整该图片。")
+            }
+        }
+        return try require(sizes: sizes)
+    }
+
+    static func require(sizes: [CGSize]) throws -> CGSize {
+        guard (1...2).contains(sizes.count), let first = sizes.first else {
+            throw Invalid(message: "请选择一张壁纸，或一组浅色和深色壁纸。")
+        }
+        let supported = [MakerPhoto.carWallpaperSize, MakerPhoto.cadillacWallpaperSize]
+        let invalid = sizes.indices.filter { !supported.contains(sizes[$0]) }
+        if !invalid.isEmpty {
+            let details = invalid.map { "\(label(at: $0, count: sizes.count))为 \(dimensions(sizes[$0]))。" }
+            let target = sizes.first(where: { supported.contains($0) }).map { "统一为 \(dimensions($0))" }
+                ?? "调整为别克 6008 × 934 或凯迪拉克 8960 × 1320"
+            throw Invalid(message: (details + ["请将上述壁纸\(target)后重试。"]).joined(separator: "\n"))
+        }
+        if let second = sizes.dropFirst().first, first != second {
+            throw Invalid(message: "浅色壁纸为 \(dimensions(first))，深色壁纸为 \(dimensions(second))。请调整深色壁纸以匹配浅色，或把浅色调整为深色的尺寸。")
+        }
+        return first
+    }
+
+    private static func dimensions(_ size: CGSize) -> String {
+        "\(Int(size.width)) × \(Int(size.height))"
+    }
+}
+
 struct CarWallpaperApplySheet: View {
     let photos: [MakerPhoto]
     let workID: UUID
@@ -757,18 +809,15 @@ struct CarWallpaperApplySheet: View {
         guard let car = UUID(uuidString: carID) else { throw URLError(.userAuthenticationRequired) }
         let selected = photos
         let images = try await Task.detached(priority: .userInitiated) {
-            let cadillac = try selected.contains { photo in
-                if let selectedPreset = photo.cadillacCrop { return selectedPreset }
-                let pixels = try photo.adjustment.pixelCrop?.rect.size ?? WallpaperRenderer.pixelSize(photo.url)
-                return pixels == MakerPhoto.cadillacWallpaperSize
-            }
-            let targetSize = cadillac ? MakerPhoto.cadillacWallpaperSize : MakerPhoto.carWallpaperSize
+            let targetSize = try CarWallpaperPushSize.require(selected)
             return try selected.enumerated().map { index, photo in
                 try autoreleasepool {
                     let image = try WallpaperRenderer.render(url: photo.url, preset: .original, size: .zero, adjustment: photo.adjustment)
-                    let output = image.size == targetSize ? image
-                        : try WallpaperRenderer.render(image: image, preset: .custom, size: targetSize)
-                    guard let data = output.jpegData(compressionQuality: 0.94) else { throw CocoaError(.fileWriteUnknown) }
+                    guard image.size == targetSize else {
+                        let title = CarWallpaperPushSize.label(at: index, count: selected.count)
+                        throw CarWallpaperPushSize.Invalid(message: "\(title)处理后的尺寸有变化，请返回调整后重试。")
+                    }
+                    guard let data = image.jpegData(compressionQuality: 0.94) else { throw CocoaError(.fileWriteUnknown) }
                     let mode = selected.count == 1 ? "single" : index == 0 ? "light" : "dark"
                     return (mode, data)
                 }

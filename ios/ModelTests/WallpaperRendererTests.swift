@@ -34,6 +34,24 @@ final class WallpaperRendererTests: XCTestCase {
         XCTAssertEqual(dark.adjustment.pixelCrop?.rect.size, MakerPhoto.carWallpaperSize)
     }
 
+    func testCarWallpaperPushRequiresExactMatchingVehicleSizes() throws {
+        let buick = MakerPhoto.carWallpaperSize
+        let cadillac = MakerPhoto.cadillacWallpaperSize
+        XCTAssertEqual(try CarWallpaperPushSize.require(sizes: [buick]), buick)
+        XCTAssertEqual(try CarWallpaperPushSize.require(sizes: [cadillac, cadillac]), cadillac)
+
+        let halfSize = CGSize(width: buick.width / 2, height: buick.height / 2)
+        XCTAssertThrowsError(try CarWallpaperPushSize.require(sizes: [halfSize]))
+        XCTAssertThrowsError(try CarWallpaperPushSize.require(sizes: [buick, halfSize])) { error in
+            XCTAssertTrue(error.localizedDescription.contains("深色壁纸为 3004 × 467"))
+            XCTAssertTrue(error.localizedDescription.contains("6008 × 934"))
+        }
+        XCTAssertThrowsError(try CarWallpaperPushSize.require(sizes: [buick, cadillac])) { error in
+            XCTAssertTrue(error.localizedDescription.contains("浅色壁纸为 6008 × 934"))
+            XCTAssertTrue(error.localizedDescription.contains("深色壁纸为 8960 × 1320"))
+        }
+    }
+
     private func fixture() -> UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: 100, height: 200), format: WallpaperRenderer.format()).image { c in
             UIColor.red.setFill(); c.fill(CGRect(x: 0, y: 0, width: 100, height: 100))

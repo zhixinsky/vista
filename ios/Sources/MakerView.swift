@@ -37,6 +37,7 @@ struct ComposeWallpaperView: View {
     @State private var applying = false
     @State private var carPlayOutput: CarPlayOutput?
     @State private var carApplication: CarApplication?
+    @State private var carSizeWarning: String?
     @State private var showingCarBinding = false
     @State private var lastCarApplication: CarApplication?
     @State private var secondPhotoTarget: MakerPhoto?
@@ -238,10 +239,15 @@ struct ComposeWallpaperView: View {
                                 Button {
                                     let selected = carPhotos
                                     guard !selected.isEmpty else { return }
-                                    let application = lastCarApplication.flatMap { $0.photos == selected ? $0 : nil }
-                                        ?? CarApplication(photos: selected)
-                                    lastCarApplication = application
-                                    carApplication = application
+                                    do {
+                                        _ = try CarWallpaperPushSize.require(selected)
+                                        let application = lastCarApplication.flatMap { $0.photos == selected ? $0 : nil }
+                                            ?? CarApplication(photos: selected)
+                                        lastCarApplication = application
+                                        carApplication = application
+                                    } catch {
+                                        carSizeWarning = error.localizedDescription
+                                    }
                                 } label: {
                                     Label("应用车机壁纸", systemImage: "car")
                                 }
@@ -412,6 +418,14 @@ struct ComposeWallpaperView: View {
                 await loadSeries(includeHidden: model.photoDownloadUnlocked)
             }
             .alert("已保存到相册", isPresented: $savedToPhotos) { Button("好", role: .cancel) {} }
+            .alert("壁纸尺寸不匹配", isPresented: Binding(
+                get: { carSizeWarning != nil },
+                set: { if !$0 { carSizeWarning = nil } }
+            ), presenting: carSizeWarning) { _ in
+                Button("返回调整", role: .cancel) {}
+            } message: { warning in
+                Text(warning)
+            }
             .task(id: galleryImport?.id) { await importGallerySelection() }
             .task(id: selection) { await importSelection() }
             .task(id: photo?.id) { await loadSourcePixels() }
