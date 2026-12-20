@@ -147,8 +147,42 @@ private extension View {
     }
 }
 
-private enum HistoryShareFilter: String, CaseIterable, Identifiable {
-    case all = "全部", shared = "已共享", unshared = "未共享"
+private struct CarWallpaperHistoryRow: View {
+    let work: ServiceClient.CarWallpaperHistoryPage.Work
+    @State private var image: UIImage?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Group {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else {
+                    Image(systemName: "car").foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 78, height: 52)
+            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(work.images.count == 2 ? "浅深双图" : "车机壁纸").font(.headline)
+                if let first = work.images.first {
+                    Text("\(first.width) × \(first.height)").font(.caption).foregroundStyle(.secondary)
+                }
+                Text(Date(timeIntervalSince1970: work.created_at / 1000), format: .dateTime.year().month().day().hour().minute())
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Text(work.synced ? "已同步" : "待车机接收").font(.caption).foregroundStyle(.secondary)
+        }
+        .task(id: work.id) {
+            guard image == nil, let data = try? await ServiceClient.shared.carWallpaperHistoryPreview(work: work.id),
+                  !Task.isCancelled else { return }
+            image = UIImage(data: data)
+        }
+    }
+}
+
+private enum WallpaperHistoryKind: String, CaseIterable, Identifiable {
+    case carPlay = "CarPlay 壁纸", car = "车机壁纸"
     var id: String { rawValue }
 }
 
@@ -165,7 +199,11 @@ struct CanvasHistoryView: View {
     @State private var shareAuthor = ""
     @State private var sharingID: UUID?
     @State private var shareNotes: [UUID: String] = [:]
-    @State private var shareFilter: HistoryShareFilter = .all
+    @State private var historyKind: WallpaperHistoryKind = .carPlay
+    @State private var carWorks: [ServiceClient.CarWallpaperHistoryPage.Work] = []
+    @State private var carNextOffset: Int?
+    @State private var carHistoryLoading = false
+    @State private var carHistoryError: String?
     @State private var importingBitmap = false
     @State private var importResult: String?
     @State private var enteringCode = false
@@ -183,16 +221,6 @@ struct CanvasHistoryView: View {
     }
     private var sharedIDs: Set<String> { Set(sharedHistory.split(separator: "|").map(String.init)) }
     @State private var showingUploadedSeries = false
-    private var visibleCollections: [WallpaperCollection] {
-        model.collections.filter { collection in
-            let shared = collection.entries.contains { sharedIDs.contains($0.id.uuidString) } || hasActiveCode(collection.id)
-            switch shareFilter {
-            case .all: return true
-            case .shared: return shared
-            case .unshared: return !shared
-            }
-        }
-    }
     private var toolsMenu: some View {
         Menu {
             Button { showCache = true } label: { Label("壁纸缓存", systemImage: "folder") }
@@ -231,48 +259,93 @@ struct CanvasHistoryView: View {
             Button { showingUploadedSeries = true } label: {
                 Label("管理上传壁纸", systemImage: "rectangle.stack")
             }
+            Picker("壁纸类型", selection: $historyKind) {
+                ForEach(WallpaperHistoryKind.allCases) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented)
             if let importResult { Text(importResult).font(.footnote).foregroundStyle(.secondary) }
             if codeLoading { ProgressView("正在查询分享码…") }
-            Picker("共享状态", selection: $shareFilter) {
-                ForEach(HistoryShareFilter.allCases) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
-            if model.collections.isEmpty {
-                CompatibleEmptyState("还没有保存的壁纸", systemImage: "photo.stack", description: Text("到“壁纸”选择图片，保存后就会出现在这里。"))
+            if historyKind == .carPlay {
+                carPlayHistory
+            } else {
+                carHistory
             }
-            if !model.collections.isEmpty && visibleCollections.isEmpty {
-                CompatibleEmptyState(shareFilter == .shared ? "还没有已共享的壁纸" : "没有未共享的壁纸", systemImage: "photo.stack")
-            }
-            ForEach(visibleCollections) { collection in
-                let shared = collection.entries.contains { sharedIDs.contains($0.id.uuidString) }
-                let hasCode = hasActiveCode(collection.id)
-                ZStack(alignment: .trailing) {
-                    Button { detailTarget = collection } label: {
-                        HStack(spacing: 12) {
-                            SavedThumbnail(entry: collection.first).frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 15))
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(collection.title).font(.headline).lineLimit(2)
-                                Text(collection.first.created, format: .dateTime.year().month().day().hour().minute()).font(.caption).foregroundStyle(.secondary)
-                                Text(collection.first.sharedAuthor.map { "\($0)分享的壁纸" } ?? "本地壁纸")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                if let note = shareNotes[collection.id] {
-                                    Text(note).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer(minLength: 16)
-                        }.padding(.vertical, 5)
-                    }
-                    .buttonStyle(.plain)
+        }
+        .onChange(of: historyKind) { kind in
+            if kind == .car { Task { await loadCarHistory() } }
+        }
+        .refreshable {
+            if historyKind == .car { await loadCarHistory() }
+        }
+    }
 
-                }
-                .overlay(alignment: .topTrailing) {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        if shared { sharingBadge("图库") }
-                        if hasCode { sharingBadge("分享码") }
+    @ViewBuilder
+    private var carPlayHistory: some View {
+        if model.collections.isEmpty {
+            CompatibleEmptyState("还没有保存的 CarPlay 壁纸", systemImage: "photo.stack",
+                                 description: Text("到「壁纸」选择图片，保存后就会出现在这里。"))
+        }
+        ForEach(model.collections) { collection in
+            let shared = collection.entries.contains { sharedIDs.contains($0.id.uuidString) } || hasActiveCode(collection.id)
+            Button { detailTarget = collection } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    SavedThumbnail(entry: collection.first).frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 15))
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(collection.title).font(.headline).lineLimit(2)
+                        Text(collection.first.created, format: .dateTime.year().month().day().hour().minute())
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(collection.first.sharedAuthor.map { "\($0)分享的壁纸" } ?? "本地壁纸")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if let note = shareNotes[collection.id] {
+                            Text(note).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
-                    .allowsHitTesting(false)
-                }
-                .swipeActions { Button("删除", role: .destructive) { remove = collection }.disabled(model.busy) }
+                    Spacer(minLength: 4)
+                    sharingBadge(shared: shared)
+                }.padding(.vertical, 5)
             }
+            .buttonStyle(.plain)
+            .swipeActions { Button("删除", role: .destructive) { remove = collection }.disabled(model.busy) }
+        }
+    }
+
+    @ViewBuilder
+    private var carHistory: some View {
+        if let carHistoryError {
+            Text(carHistoryError).font(.footnote).foregroundStyle(.secondary)
+            Button("重试") { Task { await loadCarHistory() } }.disabled(carHistoryLoading)
+        } else if carWorks.isEmpty {
+            if carHistoryLoading {
+                ProgressView("正在加载车机壁纸…")
+            } else {
+                CompatibleEmptyState("还没有同步的车机壁纸", systemImage: "car",
+                                     description: Text("通过「应用车机壁纸」发送后，成品会出现在这里。"))
+            }
+        }
+        ForEach(carWorks) { work in
+            CarWallpaperHistoryRow(work: work)
+        }
+        if let offset = carNextOffset {
+            Button("加载更多") { Task { await loadCarHistory(offset: offset) } }.disabled(carHistoryLoading)
+        }
+    }
+
+    private func loadCarHistory(offset: Int = 0) async {
+        guard !carHistoryLoading else { return }
+        carHistoryLoading = true
+        carHistoryError = nil
+        defer { carHistoryLoading = false }
+        do {
+            let page = try await ServiceClient.shared.carWallpaperHistory(offset: offset)
+            try Task.checkCancellation()
+            if offset == 0 {
+                carWorks = page.items
+            } else {
+                let seen = Set(carWorks.map(\.id))
+                carWorks.append(contentsOf: page.items.filter { !seen.contains($0.id) })
+            }
+            carNextOffset = page.next_offset
+        } catch {
+            if !Task.isCancelled { carHistoryError = "暂时无法加载车机壁纸，请检查网络后重试。" }
         }
     }
 
@@ -363,12 +436,13 @@ struct CanvasHistoryView: View {
             }
     }
 
-    private func sharingBadge(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(CanvasTheme.accent)
-            .padding(.horizontal, 6).padding(.vertical, 3)
-            .background(CanvasTheme.accent.opacity(0.12), in: Capsule())
+    private func sharingBadge(shared: Bool) -> some View {
+        Text(shared ? "已共享" : "未共享")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(shared ? CanvasTheme.accent : Color.secondary)
+            .padding(.horizontal, 7).padding(.vertical, 4)
+            .background(shared ? CanvasTheme.accent.opacity(0.12) : Color(uiColor: .tertiarySystemFill), in: Capsule())
+            .fixedSize()
     }
 
     private func lookupCode() {

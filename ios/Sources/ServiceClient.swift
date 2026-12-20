@@ -250,6 +250,34 @@ actor ServiceClient {
         return try JSONDecoder().decode(Car.self, from: data).id
     }
 
+    struct CarWallpaperHistoryPage: Decodable {
+        struct Work: Decodable, Identifiable {
+            struct Image: Decodable {
+                let width: Int
+                let height: Int
+            }
+            let id: String
+            let created_at: Double
+            let images: [Image]
+            let synced: Bool
+        }
+        let items: [Work]
+        let next_offset: Int?
+    }
+
+    func carWallpaperHistory(offset: Int = 0) async throws -> CarWallpaperHistoryPage {
+        let url = Self.endpoint("v1/car-wallpaper/sync/history")
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "offset", value: String(offset))]
+        guard let requestURL = components?.url else { throw URLError(.badURL) }
+        let data = try await wallpaperSyncRequest(requestURL, method: "GET")
+        return try JSONDecoder().decode(CarWallpaperHistoryPage.self, from: data)
+    }
+
+    func carWallpaperHistoryPreview(work: String) async throws -> Data {
+        try await wallpaperSyncRequest("history/\(work)/preview", method: "GET")
+    }
+
     func publishCarWallpaper(car: UUID, work: UUID, images: [(String, Data)]) async throws -> String {
         let (boundary, body) = carWallpaperMultipart(images)
         let data = try await wallpaperSyncRequest(
@@ -283,8 +311,14 @@ actor ServiceClient {
 
     private func wallpaperSyncRequest(_ path: String, method: String, body: Data? = nil,
                                       contentType: String? = nil) async throws -> Data {
+        try await wallpaperSyncRequest(Self.endpoint("v1/car-wallpaper/sync/\(path)"), method: method,
+                                       body: body, contentType: contentType)
+    }
+
+    private func wallpaperSyncRequest(_ url: URL, method: String, body: Data? = nil,
+                                      contentType: String? = nil) async throws -> Data {
         guard let token = await ensureToken() else { throw URLError(.userAuthenticationRequired) }
-        var request = URLRequest(url: Self.endpoint("v1/car-wallpaper/sync/\(path)"), timeoutInterval: 120)
+        var request = URLRequest(url: url, timeoutInterval: 120)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
