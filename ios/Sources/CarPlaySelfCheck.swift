@@ -200,7 +200,7 @@ struct CarPlaySelfCheckView: View {
                                 }
                                 Text(model.selfChecking ? "正在检测" : "重新检测")
                             }
-                            .frame(width: 92, minHeight: 20)
+                            .frame(minWidth: 92, maxWidth: 92, minHeight: 20)
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(cyan)
@@ -208,7 +208,7 @@ struct CarPlaySelfCheckView: View {
                         .allowsHitTesting(!model.selfChecking)
                         Button { saveReport() } label: {
                             Text(savingReport ? "正在保存…" : "保存图片")
-                                .frame(width: 92, minHeight: 20)
+                                .frame(minWidth: 92, maxWidth: 92, minHeight: 20)
                         }
                         .buttonStyle(.bordered)
                         .disabled(model.selfChecking || savingReport)
