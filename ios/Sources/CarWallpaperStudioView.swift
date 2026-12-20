@@ -191,15 +191,10 @@ struct CarWallpaperGalleryPicker: View {
             guard let download else { return }
             await importPhotos(download)
         }
-        .alert("选择壁纸色版", isPresented: Binding(
-            get: { pendingAppearance != nil },
-            set: { if !$0 { pendingAppearance = nil } }
-        ), presenting: pendingAppearance) { choice in
-            Button("浅色壁纸") { download = Import(assets: [choice.pair.light], section: choice.section) }
-            Button("深色壁纸") { download = Import(assets: [choice.pair.dark], section: choice.section) }
-            Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("这组壁纸有浅色和深色两个版本，请选择一张添加。")
+        .allowsHitTesting(pendingAppearance == nil)
+        .accessibilityHidden(pendingAppearance != nil)
+        .overlay {
+            if let choice = pendingAppearance { appearancePicker(choice) }
         }
         .sheet(isPresented: $uploading, onDismiss: {
             Task {
@@ -210,6 +205,61 @@ struct CarWallpaperGalleryPicker: View {
         }) {
             UserSeriesView(creationParentID: GalleryCategory.carWallpapers.id)
         }
+    }
+
+    private func appearancePicker(_ choice: AppearanceChoice) -> some View {
+        ZStack {
+            Color.black.opacity(0.36)
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center, spacing: 12) {
+                    Text("选择壁纸版本")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    Button { pendingAppearance = nil } label: {
+                        Text("取消")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                }
+                Text("这组壁纸有浅色和深色两个版本，请点选一张缩略图。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                appearanceThumbnail(choice.pair.light, title: "浅色壁纸", section: choice.section)
+                appearanceThumbnail(choice.pair.dark, title: "深色壁纸", section: choice.section)
+            }
+            .padding(16)
+            .frame(maxWidth: 380)
+            .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 20))
+            .padding(.horizontal, 20)
+            .accessibilityAction(.escape) { pendingAppearance = nil }
+        }
+    }
+
+    private func appearanceThumbnail(_ asset: RemoteAsset, title: String, section: SectionChoice) -> some View {
+        let item = CatalogItem(id: asset.id, title: asset.title, remote: asset)
+        let ratio = asset.width > 0 && asset.height > 0
+            ? CGFloat(asset.width) / CGFloat(asset.height) : MakerPhoto.carWallpaperSize.width / MakerPhoto.carWallpaperSize.height
+        return Button {
+            download = Import(assets: [asset], section: section)
+            pendingAppearance = nil
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Color(uiColor: .tertiarySystemFill)
+                    .aspectRatio(ratio, contentMode: .fit)
+                    .overlay { CatalogThumb(item: item) }
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var pairedGallery: some View {
