@@ -543,6 +543,11 @@ struct CarWallpaperApplySheet: View {
     var body: some View {
         CompatibleNavigation {
             Form {
+                Section("适配说明") {
+                    Text("车机壁纸目前仅适配别克和凯迪拉克大联屏车型的 KZB 壁纸格式。请先在车机上自行安装 CarVista 车机版，再同步并应用壁纸。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 if UUID(uuidString: carID) == nil || rebinding {
                     CarWallpaperBindingFields { code in
                         run {
