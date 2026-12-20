@@ -73,6 +73,11 @@ struct CarWallpaperGalleryPicker: View {
         let title: String
     }
 
+    private struct AppearanceChoice {
+        let pair: Pair
+        let section: SectionChoice
+    }
+
     private struct Import: Identifiable {
         let id = UUID()
         let assets: [RemoteAsset]
@@ -89,7 +94,7 @@ struct CarWallpaperGalleryPicker: View {
     @State private var uploading = false
     @State private var catalogRevision = 0
     @State private var showDark = false
-    @State private var pendingPair: Pair?
+    @State private var pendingAppearance: AppearanceChoice?
     @State private var download: Import?
     @State private var problem: String?
 
@@ -186,13 +191,15 @@ struct CarWallpaperGalleryPicker: View {
             guard let download else { return }
             await importPhotos(download)
         }
-        .confirmationDialog("选择一张壁纸", isPresented: Binding(
-            get: { pendingPair != nil },
-            set: { if !$0 { pendingPair = nil } }
-        ), presenting: pendingPair) { pair in
-            Button("浅色壁纸") { download = Import(assets: [pair.light], section: section) }
-            Button("深色壁纸") { download = Import(assets: [pair.dark], section: section) }
+        .alert("选择壁纸色版", isPresented: Binding(
+            get: { pendingAppearance != nil },
+            set: { if !$0 { pendingAppearance = nil } }
+        ), presenting: pendingAppearance) { choice in
+            Button("浅色壁纸") { download = Import(assets: [choice.pair.light], section: choice.section) }
+            Button("深色壁纸") { download = Import(assets: [choice.pair.dark], section: choice.section) }
             Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("这组壁纸有浅色和深色两个版本，请选择一张添加。")
         }
         .sheet(isPresented: $uploading, onDismiss: {
             Task {
@@ -218,7 +225,7 @@ struct CarWallpaperGalleryPicker: View {
                     ForEach(Array(pairs.prefix(visiblePairCount))) { pair in
                         Button {
                             if allowsDual { download = Import(assets: [pair.light, pair.dark], section: section) }
-                            else { pendingPair = pair }
+                            else { pendingAppearance = AppearanceChoice(pair: pair, section: section) }
                         } label: {
                             CarWallpaperPairPreview(light: pair.light, dark: pair.dark, showDark: showDark)
                                 .aspectRatio(MakerPhoto.carWallpaperSize, contentMode: .fit)
