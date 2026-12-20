@@ -87,7 +87,7 @@ struct CanvasHomeView: View {
             galleryTab
                 .tabItem { Label("图库", systemImage: "photo.stack") }.tag(Tab.gallery)
 
-            CompatibleNavigation { CanvasHistoryView(showsPageHeader: true) }
+            CompatibleNavigation { CanvasHistoryView(showsPageHeader: true, isVisible: tab == .history) }
                 .tabItem { Label("我的壁纸", systemImage: "photo.stack") }.tag(Tab.history)
 
             CompatibleNavigation { CanvasSettingsView() }
@@ -148,36 +148,53 @@ private extension View {
 }
 
 private struct CarWallpaperHistoryRow: View {
-    let work: ServiceClient.CarWallpaperHistoryPage.Work
+    let id: String
+    let count: Int
+    let width: Int?
+    let height: Int?
+    let synced: Bool
+    let localPreview: URL?
+    let previewRevision: Int
     @State private var image: UIImage?
 
     var body: some View {
-        HStack(spacing: 12) {
-            Group {
+        let ratio = width.flatMap { width in height.map { CGFloat(width) / CGFloat(max(1, $0)) } } ?? 6.5
+        RoundedRectangle(cornerRadius: 10)
+            .fill(Color(uiColor: .tertiarySystemFill))
+            .aspectRatio(ratio, contentMode: .fit)
+            .overlay {
                 if let image {
-                    Image(uiImage: image).resizable().scaledToFit()
+                    GeometryReader { geometry in
+                        Image(uiImage: image).resizable().scaledToFit()
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                    }
                 } else {
                     Image(systemName: "car").foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 78, height: 52)
-            .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(work.images.count == 2 ? "浅深双图" : "车机壁纸").font(.headline)
-                if let first = work.images.first {
-                    Text("\(first.width) × \(first.height)").font(.caption).foregroundStyle(.secondary)
-                }
-                Text(Date(timeIntervalSince1970: work.created_at / 1000), format: .dateTime.year().month().day().hour().minute())
-                    .font(.caption).foregroundStyle(.secondary)
+            .overlay(alignment: .topLeading) { badge(count == 2 ? "双图" : "单图").padding(5) }
+            .overlay(alignment: .topTrailing) {
+                if let width, let height { badge("\(width) × \(height)").padding(5) }
             }
-            Spacer(minLength: 4)
-            Text(work.synced ? "已同步" : "待车机接收").font(.caption).foregroundStyle(.secondary)
-        }
-        .task(id: work.id) {
-            guard image == nil, let data = try? await ServiceClient.shared.carWallpaperHistoryPreview(work: work.id),
-                  !Task.isCancelled else { return }
-            image = UIImage(data: data)
-        }
+            .overlay(alignment: .bottomTrailing) { badge(synced ? "已同步" : "未同步").padding(5) }
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .accessibilityElement(children: .combine)
+            .task(id: localPreview?.absoluteString ?? "\(id)-\(previewRevision)") {
+                if let localPreview {
+                    image = UIImage(contentsOfFile: localPreview.path)
+                } else if image == nil, let data = try? await ServiceClient.shared.carWallpaperHistoryPreview(work: id),
+                          !Task.isCancelled {
+                    image = UIImage(data: data)
+                }
+            }
+    }
+
+    private func badge(_ label: String) -> some View {
+        Text(label)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(.black.opacity(0.72), in: Capsule())
     }
 }
 
@@ -188,6 +205,7 @@ private enum WallpaperHistoryKind: String, CaseIterable, Identifiable {
 
 struct CanvasHistoryView: View {
     var showsPageHeader = false
+    var isVisible = true
     @EnvironmentObject var model: WorkshopModel
     @AppStorage("CarVistaSharedHistory") private var sharedHistory = ""
     @State private var clear = false
@@ -200,6 +218,12 @@ struct CanvasHistoryView: View {
     @State private var sharingID: UUID?
     @State private var shareNotes: [UUID: String] = [:]
     @State private var historyKind: WallpaperHistoryKind = .carPlay
+    @ObservedObject private var carOutbox = CarWallpaperOutbox.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("CarWallpaperBoundCar") private var wallpaperCar = ""
+    @State private var carActionError: String?
+    @State private var carWorkToDelete: String?
+    @State private var carPreviewRevision = 0
     @State private var carWorks: [ServiceClient.CarWallpaperHistoryPage.Work] = []
     @State private var carNextOffset: Int?
     @State private var carHistoryLoading = false
@@ -270,8 +294,12 @@ struct CanvasHistoryView: View {
                 carHistory
             }
         }
-        .onChange(of: historyKind) { kind in
-            if kind == .car { Task { await loadCarHistory() } }
+        .task(id: isVisible && historyKind == .car && scenePhase == .active) {
+            guard isVisible, historyKind == .car, scenePhase == .active else { return }
+            repeat {
+                await loadCarHistory()
+                do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
+            } while !Task.isCancelled
         }
         .refreshable {
             if historyKind == .car { await loadCarHistory() }
@@ -315,49 +343,133 @@ struct CanvasHistoryView: View {
         }
     }
 
+    private var visibleCarWorkIDs: [String] {
+        var dates = Dictionary(carWorks.map { ($0.id, $0.created_at) }, uniquingKeysWith: max)
+        for work in carOutbox.works {
+            dates[work.id] = work.created.timeIntervalSince1970 * 1000
+        }
+        return dates.keys.filter { !carOutbox.deleted.contains($0) }.sorted {
+            let left = dates[$0] ?? 0
+            let right = dates[$1] ?? 0
+            return left == right ? $0 > $1 : left > right
+        }
+    }
+
     @ViewBuilder
     private var carHistory: some View {
+        let ids = visibleCarWorkIDs
         if let carHistoryError {
             Text(carHistoryError).font(.footnote).foregroundStyle(.secondary)
             Button("重试") { Task { await loadCarHistory() } }.disabled(carHistoryLoading)
-        } else if carWorks.isEmpty {
+        } else if ids.isEmpty {
             if carHistoryLoading {
                 ProgressView("正在加载车机壁纸…")
             } else {
-                CompatibleEmptyState("还没有同步的车机壁纸", systemImage: "car",
-                                     description: Text("通过「应用车机壁纸」发送后，成品会出现在这里。"))
+                CompatibleEmptyState("还没有车机壁纸", systemImage: "car",
+                                     description: Text("通过「应用车机壁纸」制作的成品会出现在这里。"))
             }
         }
-        ForEach(carWorks) { work in
-            CarWallpaperHistoryRow(work: work)
+        ForEach(ids, id: \.self) { id in
+            let local = carOutbox.works.first { $0.id == id }
+            let remote = carWorks.first { $0.id == id }
+            let synced = (local?.received ?? false) || (remote?.synced ?? false)
+            CarWallpaperHistoryRow(id: id, count: local?.modes.count ?? remote?.images.count ?? 1,
+                                   width: local?.width ?? remote?.images.first?.width,
+                                   height: local?.height ?? remote?.images.first?.height,
+                                   synced: synced, localPreview: local?.preview, previewRevision: carPreviewRevision)
+                .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
+                .listRowSeparator(.hidden)
+                .swipeActions(allowsFullSwipe: false) {
+                    Button("删除", role: .destructive) { carWorkToDelete = id }
+                        .disabled(carOutbox.busy.contains(id))
+                    if !synced {
+                        Button("同步") { Task { await syncCarWork(id) } }
+                            .tint(CanvasTheme.accent)
+                            .disabled(carOutbox.busy.contains(id))
+                    }
+                }
         }
         if let offset = carNextOffset {
             Button("加载更多") { Task { await loadCarHistory(offset: offset) } }.disabled(carHistoryLoading)
         }
     }
 
+    private func syncCarWork(_ id: String) async {
+        guard let car = UUID(uuidString: wallpaperCar), let work = UUID(uuidString: id) else {
+            carActionError = "请先在设置中绑定车机，绑定后会自动同步。"
+            return
+        }
+        do {
+            let synced: Bool
+            if carOutbox.works.contains(where: { $0.id == id }) {
+                synced = try await carOutbox.sync(id, car: car)
+            } else {
+                synced = try await ServiceClient.shared.carWallpaperStatus(car: car, work: work) == "saved"
+            }
+            await loadCarHistory()
+            if !synced && !carOutbox.deleted.contains(id) {
+                carActionError = "成品等待车机接收。请让车机联网并打开 CarVista。"
+            }
+        } catch {
+            carActionError = error.localizedDescription
+        }
+    }
+
+    private func deleteCarWork(_ id: String) {
+        do {
+            try carOutbox.delete(id)
+            Task { await carOutbox.submitDeletion(id) }
+        } catch {
+            carActionError = error.localizedDescription
+        }
+    }
+
     private func loadCarHistory(offset: Int = 0) async {
         guard !carHistoryLoading else { return }
         carHistoryLoading = true
-        carHistoryError = nil
+        let previouslyReceived = Set(carOutbox.works.filter { $0.received == true }.map(\.id))
         defer { carHistoryLoading = false }
         do {
-            let page = try await ServiceClient.shared.carWallpaperHistory(offset: offset)
-            try Task.checkCancellation()
+            var page = try await ServiceClient.shared.carWallpaperHistory(offset: offset)
+            var items = page.items
             if offset == 0 {
-                carWorks = page.items
-            } else {
-                let seen = Set(carWorks.map(\.id))
-                carWorks.append(contentsOf: page.items.filter { !seen.contains($0.id) })
+                // Refresh the loaded pages without shrinking the list while it is being browsed.
+                while let next = page.next_offset, items.count < carWorks.count {
+                    page = try await ServiceClient.shared.carWallpaperHistory(offset: next)
+                    items.append(contentsOf: page.items)
+                }
             }
+            try Task.checkCancellation()
+            var seen = Set<String>()
+            carWorks = ((offset == 0 ? [] : carWorks) + items).filter { seen.insert($0.id).inserted }
             carNextOffset = page.next_offset
+            if offset == 0 {
+                carOutbox.reconcileHistory(carWorks, previouslyReceived: previouslyReceived,
+                                           hasMore: page.next_offset != nil)
+                carPreviewRevision += 1
+            }
+            carHistoryError = nil
         } catch {
-            if !Task.isCancelled { carHistoryError = "暂时无法加载车机壁纸，请检查网络后重试。" }
+            if !Task.isCancelled { carHistoryError = "暂时无法加载云端车机壁纸，请检查网络后重试。" }
         }
     }
 
     var body: some View {
         historyPage
+            .alert("车机壁纸", isPresented: Binding(
+                get: { carActionError != nil },
+                set: { if !$0 { carActionError = nil } }
+            ), presenting: carActionError) { _ in
+                Button("好", role: .cancel) {}
+            } message: { Text($0) }
+            .confirmationDialog("删除这张车机壁纸？", isPresented: Binding(
+                get: { carWorkToDelete != nil },
+                set: { if !$0 { carWorkToDelete = nil } }
+            ), titleVisibility: .visible, presenting: carWorkToDelete) { id in
+                Button("删除", role: .destructive) { deleteCarWork(id) }
+            } message: { _ in
+                Text("删除后，服务器将停止向车机下发此成品。")
+            }
             .compatibleDestination(isPresented: Binding(
                 get: { detailTarget != nil },
                 set: { if !$0 { detailTarget = nil; codeStatusRevision += 1 } }

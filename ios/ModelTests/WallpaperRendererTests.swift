@@ -52,6 +52,20 @@ final class WallpaperRendererTests: XCTestCase {
         }
     }
 
+    func testCarWallpaperPushChecksTheBoundDisplay() throws {
+        let buick = MakerPhoto.carWallpaperSize
+        let cadillac = MakerPhoto.cadillacWallpaperSize
+        XCTAssertNoThrow(try CarWallpaperPushSize.require(buick, on: .buick))
+        XCTAssertNoThrow(try CarWallpaperPushSize.require(cadillac, on: .cadillac))
+        XCTAssertThrowsError(try CarWallpaperPushSize.require(buick, on: nil))
+        XCTAssertThrowsError(try CarWallpaperPushSize.require(cadillac, on: .buick)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("6008 × 934"))
+        }
+        XCTAssertThrowsError(try CarWallpaperPushSize.require(buick, on: .cadillac)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("8960 × 1320"))
+        }
+    }
+
     private func fixture() -> UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: 100, height: 200), format: WallpaperRenderer.format()).image { c in
             UIColor.red.setFill(); c.fill(CGRect(x: 0, y: 0, width: 100, height: 100))

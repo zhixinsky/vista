@@ -578,6 +578,7 @@ struct CarWallpaperBindingSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("CarWallpaperBoundCar") private var carID = ""
     @State private var bindingComplete = false
+    @State private var screen: CarWallpaperScreen?
     @State private var busy = false
     @State private var problem: String?
 
@@ -595,6 +596,10 @@ struct CarWallpaperBindingSheet: View {
                     }
                     CarWallpaperBindingFields(bind: bind)
                 }
+                if UUID(uuidString: carID) != nil {
+                    Text(screen?.description ?? "车机尚未上报屏幕尺寸")
+                        .foregroundStyle(.secondary)
+                }
                 if busy { ProgressView("正在绑定…") }
                 if let problem { Text(problem).foregroundStyle(.secondary) }
             }
@@ -602,6 +607,12 @@ struct CarWallpaperBindingSheet: View {
             .navigationTitle("绑定车机").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { dismiss() }.disabled(busy) }
             .interactiveDismissDisabled(busy)
+            .task(id: carID) {
+                screen = nil
+                guard let car = UUID(uuidString: carID) else { return }
+                let detected = try? await ServiceClient.shared.carWallpaperScreen(car: car)
+                if !Task.isCancelled, UUID(uuidString: carID) == car { screen = detected }
+            }
         }
     }
 
@@ -692,7 +703,28 @@ private struct CarWallpaperLogDocument: FileDocument {
     }
 }
 
+enum CarWallpaperScreen: String, Decodable {
+    case buick, cadillac
+
+    var size: CGSize {
+        self == .buick ? MakerPhoto.carWallpaperSize : MakerPhoto.cadillacWallpaperSize
+    }
+
+    var description: String {
+        self == .buick ? "别克 · 6008 × 934" : "凯迪拉克 · 8960 × 1320"
+    }
+}
+
 enum CarWallpaperPushSize {
+    static func require(_ size: CGSize, on screen: CarWallpaperScreen?) throws {
+        guard let screen else {
+            throw Invalid(message: "已绑定车机尚未识别屏幕尺寸。请打开新版车机 CarVista 并授权原车壁纸目录，然后重试。")
+        }
+        guard size == screen.size else {
+            throw Invalid(message: "当前壁纸为 \(dimensions(size))，已绑定车机需要 \(screen.description)。请按这个尺寸调整壁纸后重试。")
+        }
+    }
+
     struct Invalid: LocalizedError {
         let message: String
         var errorDescription: String? { message }
@@ -744,91 +776,62 @@ enum CarWallpaperPushSize {
     }
 }
 
-struct CarWallpaperApplySheet: View {
+struct CarWallpaperApplyProgress: View {
     let photos: [MakerPhoto]
     let workID: UUID
-    @Environment(\.dismiss) private var dismiss
-    @AppStorage("CarWallpaperBoundCar") private var carID = ""
-    @State private var rebinding = false
-    @State private var busy = false
-    @State private var state: String?
+    let dismiss: () -> Void
+    @State private var started = false
+    @State private var finished = false
     @State private var problem: String?
 
     var body: some View {
-        CompatibleNavigation {
-            Form {
-                CarWallpaperCompatibilityNotice()
-                if UUID(uuidString: carID) == nil || rebinding {
-                    CarWallpaperBindingFields { code in
-                        run {
-                            carID = try await ServiceClient.shared.bindWallpaperCar(code: code)
-                            rebinding = false
-                            try await publish()
-                        }
-                    }
-                } else if let state {
-                    Section {
-                        Text(state == "saved" ? "已同步到车机「我的壁纸」。请在车机 CarVista 中打开并确认替换。"
-                             : "成品已提交。请打开车机 CarVista 的「我的壁纸」同步，然后在车机确认替换。")
-                        if state != "saved" {
-                            Button("查看同步状态") {
-                                run {
-                                    guard let car = UUID(uuidString: carID) else { return }
-                                    self.state = try await ServiceClient.shared.carWallpaperStatus(car: car, work: workID)
-                                }
-                            }
-                        }
-                    }
+        ZStack {
+            Color.black.opacity(0.36)
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+            VStack(spacing: 14) {
+                if finished {
+                    Image(systemName: problem == nil ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                        .font(.system(size: 30, weight: .semibold))
+                        .foregroundStyle(problem == nil ? CanvasTheme.accent : Color.orange)
                 } else {
-                    Section {
-                        Text(photos.count == 2 ? "同步浅色与深色两张成品。" : "同步当前壁纸成品。")
-                        Button("制作并同步") { run { try await publish() } }
-                        Button("重新绑定车机") { rebinding = true }
-                    }
+                    ProgressView().controlSize(.large).tint(CanvasTheme.accent)
+                        .accessibilityHidden(true)
                 }
-                if busy { ProgressView("正在处理…") }
-                if let problem { Text(problem).foregroundStyle(.secondary) }
+                Text(finished ? (problem == nil ? "车机壁纸已保存" : "制作失败") : "正在制作车机壁纸…")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                if finished {
+                    Text(problem ?? "可在「我的壁纸 → 车机壁纸」查看")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("完成", action: dismiss)
+                        .buttonStyle(.borderedProminent)
+                        .tint(CanvasTheme.accent)
+                }
             }
-            .disabled(busy)
-            .navigationTitle("应用车机壁纸").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("完成") { dismiss() }.disabled(busy) }
-            .interactiveDismissDisabled(busy)
-            .task {
-                guard UUID(uuidString: carID) != nil, state == nil else { return }
-                run { try await publish() }
-            }
+            .multilineTextAlignment(.center)
+            .padding(24)
+            .frame(idealWidth: 250, maxWidth: 300)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+            .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
+            .padding(24)
+            .accessibilityAddTraits(.isModal)
         }
-    }
-
-    private func publish() async throws {
-        guard let car = UUID(uuidString: carID) else { throw URLError(.userAuthenticationRequired) }
-        let selected = photos
-        let images = try await Task.detached(priority: .userInitiated) {
-            let targetSize = try CarWallpaperPushSize.require(selected)
-            return try selected.enumerated().map { index, photo in
-                try autoreleasepool {
-                    let image = try WallpaperRenderer.render(url: photo.url, preset: .original, size: .zero, adjustment: photo.adjustment)
-                    guard image.size == targetSize else {
-                        let title = CarWallpaperPushSize.label(at: index, count: selected.count)
-                        throw CarWallpaperPushSize.Invalid(message: "\(title)处理后的尺寸有变化，请返回调整后重试。")
-                    }
-                    guard let data = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
-                    let mode = selected.count == 1 ? "single" : index == 0 ? "light" : "dark"
-                    return (mode, data)
-                }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task {
+            guard !started else { return }
+            started = true
+            do {
+                let outbox = CarWallpaperOutbox.shared
+                try await outbox.prepare(workID, photos: photos)
+                finished = true
+                outbox.syncWhenPossible(workID)
+            } catch {
+                problem = error.localizedDescription
+                finished = true
             }
-        }.value
-        state = try await ServiceClient.shared.publishCarWallpaper(car: car, work: workID, images: images)
-    }
-
-    private func run(_ action: @escaping @MainActor () async throws -> Void) {
-        guard !busy else { return }
-        busy = true
-        problem = nil
-        Task { @MainActor in
-            defer { busy = false }
-            do { try await action() }
-            catch { problem = error.localizedDescription }
         }
     }
 }

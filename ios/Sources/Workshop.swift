@@ -17,6 +17,7 @@ struct CarVistaApp: App {
     @State private var recoveredWallpaperCount = 0
     @State private var recoveryRestartSession: CarPlayConnectionEvidence.Session?
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("CarWallpaperBoundCar") private var wallpaperCar = ""
     var body: some Scene {
         WindowGroup {
             CanvasHomeView()
@@ -31,6 +32,13 @@ struct CarVistaApp: App {
                 ))
                 .environmentObject(model)
                 .task { CatalogLibrary.removeLegacyLists() }
+                .task(id: scenePhase == .active ? wallpaperCar : nil) {
+                    guard scenePhase == .active else { return }
+                    repeat {
+                        await CarWallpaperOutbox.shared.flush(car: UUID(uuidString: wallpaperCar))
+                        do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
+                    } while !Task.isCancelled
+                }
                 .onCompatibleChange(of: scenePhase, initial: true) { _, phase in
                     if phase == .active {
                         WallpaperBackgroundRecovery.shared.scheduleIfEligible()

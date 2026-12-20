@@ -278,6 +278,26 @@ actor ServiceClient {
         try await wallpaperSyncRequest("history/\(work)/preview", method: "GET")
     }
 
+    func deleteCarWallpaperHistory(work: String) async throws {
+        _ = try await wallpaperSyncRequest("history/\(work)", method: "DELETE")
+    }
+
+    func carWallpaperScreen(car: UUID) async throws -> CarWallpaperScreen? {
+        struct Display: Decodable { let screen: CarWallpaperScreen? }
+        let data = try await wallpaperSyncRequest("cars/\(car.uuidString.lowercased())/screen", method: "GET")
+        let screen = try JSONDecoder().decode(Display.self, from: data).screen
+        UserDefaults.standard.set(screen?.rawValue, forKey: Self.carWallpaperScreenKey(car))
+        return screen
+    }
+
+    nonisolated static func cachedCarWallpaperScreen(car: UUID) -> CarWallpaperScreen? {
+        UserDefaults.standard.string(forKey: carWallpaperScreenKey(car)).flatMap(CarWallpaperScreen.init(rawValue:))
+    }
+
+    private nonisolated static func carWallpaperScreenKey(_ car: UUID) -> String {
+        "CarWallpaperScreen.\(car.uuidString)"
+    }
+
     func publishCarWallpaper(car: UUID, work: UUID, images: [(String, Data)]) async throws -> String {
         let (boundary, body) = carWallpaperMultipart(images)
         let data = try await wallpaperSyncRequest(
@@ -318,7 +338,7 @@ actor ServiceClient {
     private func wallpaperSyncRequest(_ url: URL, method: String, body: Data? = nil,
                                       contentType: String? = nil) async throws -> Data {
         guard let token = await ensureToken() else { throw URLError(.userAuthenticationRequired) }
-        var request = URLRequest(url: url, timeoutInterval: 120)
+        var request = URLRequest(url: url, timeoutInterval: body == nil ? 20 : 120)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }

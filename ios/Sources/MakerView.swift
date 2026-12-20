@@ -38,8 +38,8 @@ struct ComposeWallpaperView: View {
     @State private var carPlayOutput: CarPlayOutput?
     @State private var carApplication: CarApplication?
     @State private var carSizeWarning: String?
+    @AppStorage("CarWallpaperBoundCar") private var boundWallpaperCar = ""
     @State private var showingCarBinding = false
-    @State private var lastCarApplication: CarApplication?
     @State private var secondPhotoTarget: MakerPhoto?
     @State private var sharedTop = Array(SharedWallpaper.saved.prefix(10))
     @State private var sharedNote = ""
@@ -237,17 +237,7 @@ struct ComposeWallpaperView: View {
                                 .buttonStyle(WallpaperApplyButtonStyle(color: CanvasTheme.accent))
                                 .disabled(locked || (!model.supportsCarPlaySystem && carPlaySaved))
                                 Button {
-                                    let selected = carPhotos
-                                    guard !selected.isEmpty else { return }
-                                    do {
-                                        _ = try CarWallpaperPushSize.require(selected)
-                                        let application = lastCarApplication.flatMap { $0.photos == selected ? $0 : nil }
-                                            ?? CarApplication(photos: selected)
-                                        lastCarApplication = application
-                                        carApplication = application
-                                    } catch {
-                                        carSizeWarning = error.localizedDescription
-                                    }
+                                    prepareCarApplication()
                                 } label: {
                                     Label("应用车机壁纸", systemImage: "car")
                                 }
@@ -418,7 +408,7 @@ struct ComposeWallpaperView: View {
                 await loadSeries(includeHidden: model.photoDownloadUnlocked)
             }
             .alert("已保存到相册", isPresented: $savedToPhotos) { Button("好", role: .cancel) {} }
-            .alert("壁纸尺寸不匹配", isPresented: Binding(
+            .alert("无法应用车机壁纸", isPresented: Binding(
                 get: { carSizeWarning != nil },
                 set: { if !$0 { carSizeWarning = nil } }
             ), presenting: carSizeWarning) { _ in
@@ -446,8 +436,14 @@ struct ComposeWallpaperView: View {
                     }
                 }
             }
-            .sheet(item: $carApplication) { application in
-                CarWallpaperApplySheet(photos: application.photos, workID: application.id)
+            .accessibilityHidden(carApplication != nil)
+            .overlay {
+                if let application = carApplication {
+                    CarWallpaperApplyProgress(photos: application.photos, workID: application.id) {
+                        carApplication = nil
+                    }
+                    .id(application.id)
+                }
             }
             .sheet(isPresented: $showingCarBinding) { CarWallpaperBindingSheet() }
             .sheet(item: $secondPhotoTarget) { target in
@@ -492,6 +488,21 @@ struct ComposeWallpaperView: View {
             }
         }
     }
+    private func prepareCarApplication() {
+        let selected = carPhotos
+        guard !selected.isEmpty else { return }
+        do {
+            let size = try CarWallpaperPushSize.require(selected)
+            if let car = UUID(uuidString: boundWallpaperCar),
+               let screen = ServiceClient.cachedCarWallpaperScreen(car: car) {
+                try CarWallpaperPushSize.require(size, on: screen)
+            }
+            carApplication = CarApplication(photos: selected)
+        } catch {
+            carSizeWarning = error.localizedDescription
+        }
+    }
+
     private func importGallerySelection() async {
         guard let request = galleryImport else { return }
         initialize()
