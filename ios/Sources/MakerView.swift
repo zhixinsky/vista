@@ -314,7 +314,7 @@ struct ComposeWallpaperView: View {
                 CarPlayStatusCard()
             }
             .padding(.horizontal, 20)
-            .padding(.top, 8)
+            .padding(.top, 4)
             .padding(.bottom, 20)
             .frame(maxWidth: 680).frame(maxWidth: .infinity)
         }.background(Color(uiColor: .systemGroupedBackground)).tint(CanvasTheme.accent)
