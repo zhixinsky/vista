@@ -55,7 +55,6 @@ struct UserSeriesView: View {
     @State private var destination: PublicationDestination
     @State private var creationCarScreen: CarWallpaperUploadScreen?
     @State private var uploadCarScreen: CarWallpaperUploadScreen?
-    @State private var choosingUploadScreen = false
     @State private var uploadKey = UUID()
     @State private var photos: [SelectedSeriesPhoto] = []
     @State private var message: String?
@@ -78,7 +77,7 @@ struct UserSeriesView: View {
     }
 
     private enum Page: Equatable {
-        case series, create, detail(String), edit(String)
+        case series, create, detail(String), edit(String), upload(String)
     }
 
     private enum AssetFilter: String, CaseIterable, Identifiable, Hashable {
@@ -136,6 +135,7 @@ struct UserSeriesView: View {
         case .create: return "新建系列"
         case .detail(let id): return series.first(where: { $0.id == id })?.title ?? "管理系列"
         case .edit: return "编辑系列"
+        case .upload: return "添加壁纸"
         }
     }
 
@@ -226,6 +226,8 @@ struct UserSeriesView: View {
             Section {
                 Button("保存修改") { Task { await saveMetadata(id) } }.disabled(!hasDetails)
             }
+        case .upload(let id):
+            if let item = series.first(where: { $0.id == id }) { uploadForm(item) }
         }
     }
 
@@ -315,14 +317,9 @@ struct UserSeriesView: View {
                 Text("上架后可展示的壁纸会公开。下架会隐藏整个系列。")
             }
         }
-        if choosingUploadScreen || !photos.isEmpty {
-            uploadSelection(item)
-        }
         Section {
-            if !choosingUploadScreen && photos.isEmpty {
-                Button { beginUpload(item) } label: {
-                    Label("添加壁纸", systemImage: "plus")
-                }
+            Button { beginUpload(item) } label: {
+                Label("添加壁纸", systemImage: "plus")
             }
             if !item.items.isEmpty {
                 Picker("显示壁纸", selection: $filter) {
@@ -374,13 +371,18 @@ struct UserSeriesView: View {
         }
     }
 
-    private func uploadSelection(_ item: UploadedSeries) -> some View {
+    private func uploadForm(_ item: UploadedSeries) -> some View {
         let isCar = PublicationDestination(parentID: item.parent_id) == .car
         let screen = isCar ? (item.car_screen ?? uploadCarScreen) : nil
         let canChoosePhotos = !isCar || screen != nil
         return Section {
-            if isCar && item.car_screen == nil {
-                carScreenPicker($uploadCarScreen)
+            LabeledSeriesValue(label: "上传到", value: item.title)
+            if isCar {
+                if let saved = item.car_screen {
+                    LabeledSeriesValue(label: "车机屏幕", value: saved.title)
+                } else {
+                    carScreenPicker($uploadCarScreen)
+                }
             }
             if photos.isEmpty {
                 Button("选择照片") { choosePhotos(screen: screen) }
@@ -425,8 +427,6 @@ struct UserSeriesView: View {
                     .disabled(!canChoosePhotos)
                 }
             }
-        } header: {
-            Text("待上传壁纸")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 if isCar { Text(screen?.requirement ?? "请先选择车机屏幕。") }
@@ -451,17 +451,15 @@ struct UserSeriesView: View {
 
     private func showDetails(_ id: String) {
         filter = .all
-        photos = []
-        uploadCarScreen = nil
-        choosingUploadScreen = false
         show(.detail(id))
     }
 
     private func beginUpload(_ item: UploadedSeries) {
-        if item.parent_id == GalleryCategory.carWallpapers.id && item.car_screen == nil {
-            choosingUploadScreen = true
-        } else {
-            choosePhotos(screen: item.car_screen)
+        photos = []
+        uploadCarScreen = item.car_screen
+        show(.upload(item.id))
+        if item.parent_id != GalleryCategory.carWallpapers.id || uploadCarScreen != nil {
+            choosePhotos(screen: uploadCarScreen)
         }
     }
 
@@ -473,6 +471,9 @@ struct UserSeriesView: View {
 
     private func goBack() {
         switch page {
+        case .upload(let id):
+            photos = []
+            show(.detail(id))
         case .edit(let id): show(.detail(id))
         default: show(.series)
         }
@@ -570,7 +571,7 @@ struct UserSeriesView: View {
             let succeeded = batch.count - failures.count
             if failures.isEmpty {
                 try await refresh()
-                choosingUploadScreen = false
+                show(.detail(item.id))
                 message = series.first(where: { $0.id == item.id })?.isPublic == true
                     ? "已上传 \(succeeded) 张壁纸，现已公开。"
                     : "已上传 \(succeeded) 张壁纸。系列上架后会显示。"
