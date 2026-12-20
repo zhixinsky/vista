@@ -1154,9 +1154,26 @@ struct BackupsView: View {
 
 struct HelpView: View {
     @EnvironmentObject var model: WorkshopModel
+    @AppStorage("CarWallpaperBoundCar") private var diagnosticsCarID = ""
+    @State private var showingDiagnosticsBinding = false
     @State private var unlockConfirm = false
     var body: some View {
         List {
+            Section {
+                if let car = UUID(uuidString: diagnosticsCarID) {
+                    NavigationLink(destination: CarWallpaperDiagnosticsView(car: car)) {
+                        Label("车机诊断日志", systemImage: "doc.text")
+                    }
+                } else {
+                    Button { showingDiagnosticsBinding = true } label: {
+                        Label("车机诊断日志", systemImage: "doc.text")
+                    }
+                }
+            } footer: {
+                if UUID(uuidString: diagnosticsCarID) == nil {
+                    Text("绑定车机后即可查看和导出上传的日志。")
+                }
+            }
             Section {
                 CompatibleValueRow("系统", value: "iOS \(UIDevice.current.systemVersion)")
                 CompatibleValueRow("CarVista", value: model.appVersion)
@@ -1209,6 +1226,7 @@ struct HelpView: View {
         }
         .navigationTitle("检查与诊断")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingDiagnosticsBinding) { CarWallpaperBindingSheet() }
         .confirmationDialog("解除车机壁纸锁定？解除后，其他软件或系统可能再次替换这些壁纸。", isPresented: $unlockConfirm, titleVisibility: .visible) {
             Button("解锁壁纸", role: .destructive) { model.unlockWallpapers() }
             Button("取消", role: .cancel) {}
