@@ -104,7 +104,7 @@ struct UserSeriesView: View {
     }
 
     private struct PhotoSelectionTarget: Identifiable {
-        let id: String
+        let id = UUID()
         let preservesOriginal: Bool
         let selectionLimit: Int
     }
@@ -168,7 +168,7 @@ struct UserSeriesView: View {
                     photoSelectionTarget = nil
                     guard !selection.isEmpty else { return }
                     photos.append(contentsOf: selection.prefix(target.selectionLimit).map { SelectedSeriesPhoto(provider: $0) })
-                    show(.upload(target.id))
+                    message = nil
                 }
             }
             .sheet(item: $preview) { item in
@@ -385,7 +385,7 @@ struct UserSeriesView: View {
                 }
             }
             if photos.isEmpty {
-                Button("选择照片") { choosePhotos(for: item.id, screen: screen) }
+                Button("选择照片") { choosePhotos(screen: screen) }
                     .disabled(!canChoosePhotos)
             } else {
                 LazyVGrid(columns: WallpaperGridPreview.columns, spacing: 12) {
@@ -396,7 +396,7 @@ struct UserSeriesView: View {
                         }
                     }
                     if photos.count < Self.photoLimit {
-                        Button { choosePhotos(for: item.id, screen: screen) } label: {
+                        Button { choosePhotos(screen: screen) } label: {
                             Image(systemName: "plus")
                                 .font(.title2.weight(.semibold))
                                 .foregroundStyle(Color.accentColor)
@@ -457,17 +457,16 @@ struct UserSeriesView: View {
     private func beginUpload(_ item: UploadedSeries) {
         photos = []
         uploadCarScreen = item.car_screen
-        if item.parent_id == GalleryCategory.carWallpapers.id, uploadCarScreen == nil {
-            show(.upload(item.id))
-        } else {
-            choosePhotos(for: item.id, screen: uploadCarScreen)
+        show(.upload(item.id))
+        if item.parent_id != GalleryCategory.carWallpapers.id || uploadCarScreen != nil {
+            choosePhotos(screen: uploadCarScreen)
         }
     }
 
-    private func choosePhotos(for id: String, screen: CarWallpaperUploadScreen?) {
+    private func choosePhotos(screen: CarWallpaperUploadScreen?) {
         let remaining = Self.photoLimit - photos.count
         guard remaining > 0 else { return }
-        photoSelectionTarget = PhotoSelectionTarget(id: id, preservesOriginal: screen != nil, selectionLimit: remaining)
+        photoSelectionTarget = PhotoSelectionTarget(preservesOriginal: screen != nil, selectionLimit: remaining)
     }
 
     private func goBack() {
