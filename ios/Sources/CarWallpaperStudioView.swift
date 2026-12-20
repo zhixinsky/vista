@@ -265,6 +265,13 @@ struct CarWallpaperGalleryPicker: View {
     private var pairedGallery: some View {
         ScrollView {
             if let pairs = catalog[section.id] {
+                if let note = compatibilityNote(for: pairs) {
+                    Text(note)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                }
                 if pairs.isEmpty {
                     Text("暂无此车型的浅深壁纸")
                         .foregroundStyle(.secondary)
@@ -323,6 +330,24 @@ struct CarWallpaperGalleryPicker: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
+    }
+
+    private func compatibilityNote(for pairs: [Pair]) -> String? {
+        guard let first = pairs.first else { return nil }
+        let width = first.light.width
+        let height = first.light.height
+        let size = CGSize(width: width, height: height)
+        let vehicle: String
+        switch size {
+        case MakerPhoto.carWallpaperSize: vehicle = "别克"
+        case MakerPhoto.cadillacWallpaperSize: vehicle = "凯迪拉克"
+        default: return nil
+        }
+        guard pairs.allSatisfy({ pair in
+            pair.light.width == width && pair.light.height == height &&
+            pair.dark.width == width && pair.dark.height == height
+        }) else { return nil }
+        return "壁纸分辨率为 \(width) × \(height) 像素，适用于\(vehicle)大联屏车机。"
     }
 
     private var legacyGallery: some View {
