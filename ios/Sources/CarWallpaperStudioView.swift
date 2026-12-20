@@ -817,7 +817,7 @@ struct CarWallpaperApplySheet: View {
                         let title = CarWallpaperPushSize.label(at: index, count: selected.count)
                         throw CarWallpaperPushSize.Invalid(message: "\(title)处理后的尺寸有变化，请返回调整后重试。")
                     }
-                    guard let data = image.jpegData(compressionQuality: 0.94) else { throw CocoaError(.fileWriteUnknown) }
+                    guard let data = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
                     let mode = selected.count == 1 ? "single" : index == 0 ? "light" : "dark"
                     return (mode, data)
                 }
