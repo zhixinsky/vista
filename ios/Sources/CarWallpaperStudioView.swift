@@ -52,7 +52,7 @@ enum CarWallpaperGalleryCatalog {
 
     static func pairs(_ section: SectionChoice) async throws -> [Pair] {
         let url = ServiceGate.join("v1/car-wallpaper/gallery/pairs/\(section.id)")
-        let (data, response) = try await URLSession.shared.data(for: url)
+        let (data, response) = try await URLSession.shared.data(from: url)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         let feed = try JSONDecoder().decode(PairFeed.self, from: data)
         try Task.checkCancellation()
