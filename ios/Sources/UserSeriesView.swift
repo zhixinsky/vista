@@ -42,6 +42,7 @@ struct UploadedSeries: Decodable, Identifiable {
 
 struct UserSeriesView: View {
     private static let titleLimit = 12
+    private static let photoLimit = 20
     let creationParentID: String?
     @Environment(\.dismiss) private var dismiss
     @State private var page = Page.series
@@ -105,6 +106,7 @@ struct UserSeriesView: View {
     private struct PhotoSelectionTarget: Identifiable {
         let id: String
         let preservesOriginal: Bool
+        let selectionLimit: Int
     }
 
     private var titleLength: Int {
@@ -162,10 +164,10 @@ struct UserSeriesView: View {
             .task { await load() }
             .refreshable { await perform { try await refresh() } }
             .sheet(item: $photoSelectionTarget) { target in
-                SeriesPhotoPicker(preservesOriginal: target.preservesOriginal) { selection in
+                SeriesPhotoPicker(selectionLimit: target.selectionLimit, preservesOriginal: target.preservesOriginal) { selection in
                     photoSelectionTarget = nil
                     guard !selection.isEmpty else { return }
-                    photos = selection.map { SelectedSeriesPhoto(provider: $0) }
+                    photos.append(contentsOf: selection.prefix(target.selectionLimit).map { SelectedSeriesPhoto(provider: $0) })
                     show(.upload(target.id))
                 }
             }
@@ -372,6 +374,7 @@ struct UserSeriesView: View {
     private func uploadForm(_ item: UploadedSeries) -> some View {
         let isCar = PublicationDestination(parentID: item.parent_id) == .car
         let screen = isCar ? (item.car_screen ?? uploadCarScreen) : nil
+        let canChoosePhotos = !isCar || screen != nil
         return Section {
             LabeledSeriesValue(label: "上传到", value: item.title)
             if isCar {
@@ -381,24 +384,53 @@ struct UserSeriesView: View {
                     carScreenPicker($uploadCarScreen)
                 }
             }
-            Button(photos.isEmpty ? "选择照片" : "重新选择照片") {
-                photoSelectionTarget = PhotoSelectionTarget(id: item.id, preservesOriginal: screen != nil)
-            }
-                .disabled(isCar && screen == nil)
-            if !photos.isEmpty {
+            if photos.isEmpty {
+                Button("选择照片") { choosePhotos(for: item.id, screen: screen) }
+                    .disabled(!canChoosePhotos)
+            } else {
                 LazyVGrid(columns: WallpaperGridPreview.columns, spacing: 12) {
                     ForEach(photos) { photo in
-                        SelectedSeriesThumbnail(photo: photo)
+                        SelectedSeriesThumbnail(photo: photo) {
+                            photos.removeAll { $0.id == photo.id }
+                            message = nil
+                        }
+                    }
+                    if photos.count < Self.photoLimit {
+                        Button { choosePhotos(for: item.id, screen: screen) } label: {
+                            Image(systemName: "plus")
+                                .font(.title2.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: WallpaperGridPreview.cardHeight)
+                                .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("继续添加壁纸")
+                        .disabled(!canChoosePhotos)
                     }
                 }
-                Button("提交 \(photos.count) 张壁纸") { Task { await upload(to: item, screen: screen) } }
-                    .disabled(isCar && screen == nil)
-                Button("清除选择") { photos = []; message = nil }
+                HStack(spacing: 12) {
+                    Button(role: .destructive) {
+                        photos = []
+                        message = nil
+                    } label: {
+                        Text("清除全部").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    Button {
+                        Task { await upload(to: item, screen: screen) }
+                    } label: {
+                        Text("提交壁纸").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canChoosePhotos)
+                }
             }
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 if isCar { Text(screen?.requirement ?? "请先选择车机屏幕。") }
-                Text("每次最多选 20 张。系列已上架时，新壁纸上传后会直接公开。")
+                Text("每次最多选 \(Self.photoLimit) 张。系列已上架时，新壁纸上传后会直接公开。")
             }
         }
     }
@@ -428,8 +460,14 @@ struct UserSeriesView: View {
         if item.parent_id == GalleryCategory.carWallpapers.id, uploadCarScreen == nil {
             show(.upload(item.id))
         } else {
-            photoSelectionTarget = PhotoSelectionTarget(id: item.id, preservesOriginal: uploadCarScreen != nil)
+            choosePhotos(for: item.id, screen: uploadCarScreen)
         }
+    }
+
+    private func choosePhotos(for id: String, screen: CarWallpaperUploadScreen?) {
+        let remaining = Self.photoLimit - photos.count
+        guard remaining > 0 else { return }
+        photoSelectionTarget = PhotoSelectionTarget(id: id, preservesOriginal: screen != nil, selectionLimit: remaining)
     }
 
     private func goBack() {
@@ -709,11 +747,27 @@ private struct SelectedSeriesPhoto: Identifiable {
 
 private struct SelectedSeriesThumbnail: View {
     let photo: SelectedSeriesPhoto
+    let remove: () -> Void
     @State private var thumbnail: SelectedSeriesPhoto.Thumbnail?
     @State private var failed = false
 
     var body: some View {
-        WallpaperGridPreview(image: thumbnail?.image, width: thumbnail?.width, height: thumbnail?.height, failed: failed)
+        WallpaperGridPreview(image: thumbnail?.image, width: thumbnail?.width, height: thumbnail?.height,
+                             failed: failed, resolutionAlignment: .topLeading)
+            .overlay(alignment: .topTrailing) {
+                Button(action: remove) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 24, height: 24)
+                        .background(.black.opacity(0.58), in: Circle())
+                        .frame(width: 44, height: 44, alignment: .topTrailing)
+                        .padding(7)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("移除此壁纸")
+            }
             .task(id: photo.id) {
                 if thumbnail == nil {
                     let loaded = await photo.thumbnail()

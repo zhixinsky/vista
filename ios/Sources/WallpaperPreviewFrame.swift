@@ -30,6 +30,7 @@ struct WallpaperGridPreview: View {
     let width: Int?
     let height: Int?
     var failed = false
+    var resolutionAlignment: Alignment = .topTrailing
 
     var body: some View {
         Color(uiColor: .tertiarySystemFill)
@@ -46,7 +47,7 @@ struct WallpaperGridPreview: View {
                     }
                 }
             }
-            .overlay(alignment: .topTrailing) {
+            .overlay(alignment: resolutionAlignment) {
                 if let width, let height, width > 0, height > 0 {
                     Text("\(width) × \(height)")
                         .font(.system(size: 11, weight: .medium, design: .rounded))
