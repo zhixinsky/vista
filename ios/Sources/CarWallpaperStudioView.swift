@@ -627,7 +627,7 @@ struct CarWallpaperBindingSheet: View {
     }
 }
 
-private struct CarWallpaperDiagnosticsView: View {
+struct CarWallpaperDiagnosticsView: View {
     let car: UUID
     @State private var latest: ServiceClient.CarWallpaperDiagnostics?
     @State private var loading = false

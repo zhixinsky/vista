@@ -46,6 +46,8 @@ struct UserSeriesView: View {
     let creationParentID: String?
     @Environment(\.dismiss) private var dismiss
     @State private var page = Page.series
+    @AppStorage("CarWallpaperBoundCar") private var diagnosticsCarID = ""
+    @State private var showingDiagnosticsBinding = false
     @State private var series: [UploadedSeries] = []
     @State private var loaded = false
     @State private var photoSelectionTarget: PhotoSelectionTarget?
@@ -171,6 +173,7 @@ struct UserSeriesView: View {
                     message = nil
                 }
             }
+            .sheet(isPresented: $showingDiagnosticsBinding) { CarWallpaperBindingSheet() }
             .sheet(item: $preview) { item in
                 SeriesAssetPreview(seriesID: item.seriesID, asset: item.asset)
             }
@@ -192,6 +195,21 @@ struct UserSeriesView: View {
     private var content: some View {
         switch page {
         case .series:
+            Section {
+                if let car = UUID(uuidString: diagnosticsCarID) {
+                    NavigationLink(destination: CarWallpaperDiagnosticsView(car: car)) {
+                        Label("车机诊断日志", systemImage: "doc.text")
+                    }
+                } else {
+                    Button { showingDiagnosticsBinding = true } label: {
+                        Label("车机诊断日志", systemImage: "doc.text")
+                    }
+                }
+            } footer: {
+                if UUID(uuidString: diagnosticsCarID) == nil {
+                    Text("绑定车机后即可查看和导出上传的日志。")
+                }
+            }
             if loaded { seriesList }
             else if busy { ProgressView("正在加载系列…") }
             else { Button("重新加载") { Task { await load() } } }
