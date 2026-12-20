@@ -182,7 +182,7 @@ struct WallpaperGalleryView: View {
     }
 
     private var galleryTitleBar: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 8) {
             Text("图库")
                 .font(.largeTitle.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
@@ -202,6 +202,7 @@ struct WallpaperGalleryView: View {
                 .font(.system(size: 20))
                 .foregroundStyle(Color.primary)
                 .frame(width: 44, height: 44)
+                .compatibleHeaderGlass()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)

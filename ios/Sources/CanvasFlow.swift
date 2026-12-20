@@ -110,6 +110,7 @@ struct CanvasHomeView: View {
 private extension View {
     @ViewBuilder
     func canvasPageHeader<Actions: View>(_ title: String, @ViewBuilder actions: @escaping () -> Actions) -> some View {
+        let pageBackground = Color(uiColor: .systemGroupedBackground)
         let content = safeAreaInset(edge: .top, spacing: 0) {
             HStack(spacing: 0) {
                 Text(title)
@@ -122,10 +123,13 @@ private extension View {
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 12)
-            .background(Color(uiColor: .systemBackground))
+            .background(pageBackground, ignoresSafeAreaEdges: .top)
         }
+        .background(pageBackground)
         if #available(iOS 16, *) {
-            content.toolbar(.hidden, for: .navigationBar)
+            content
+                .scrollContentBackground(.hidden)
+                .toolbar(.hidden, for: .navigationBar)
         } else {
             content.navigationBarHidden(true)
         }
@@ -189,9 +193,11 @@ struct CanvasHistoryView: View {
                 .disabled(model.history.isEmpty || model.busy)
         } label: {
             if showsPageHeader {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
                     .font(.system(size: 20))
+                    .foregroundStyle(Color.primary)
                     .frame(width: 44, height: 44)
+                    .compatibleHeaderGlass(interactive: true)
                     .contentShape(Rectangle())
             } else {
                 Label("壁纸工具", systemImage: "ellipsis.circle")

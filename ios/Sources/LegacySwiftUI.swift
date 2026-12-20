@@ -256,6 +256,19 @@ extension View {
     }
 
     @ViewBuilder
+    func compatibleHeaderGlass(interactive: Bool = false) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            glassEffect(.regular.interactive(interactive), in: Circle())
+        } else {
+            background(.regularMaterial, in: Circle())
+        }
+        #else
+        background(.regularMaterial, in: Circle())
+        #endif
+    }
+
+    @ViewBuilder
     func compatibleNavigationBarVisible() -> some View {
         if #available(iOS 16, *) { toolbar(.visible, for: .navigationBar) }
         else { navigationBarHidden(false) }
