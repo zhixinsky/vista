@@ -484,6 +484,16 @@ private struct CarWallpaperBindingFields: View {
     }
 }
 
+private struct CarWallpaperCompatibilityNotice: View {
+    var body: some View {
+        Section("适配说明") {
+            Text("车机壁纸目前仅适配别克和凯迪拉克大联屏车型的 KZB 壁纸格式。请先在车机上自行安装 CarVista 车机版，再同步并应用壁纸。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 struct CarWallpaperBindingSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("CarWallpaperBoundCar") private var carID = ""
@@ -499,6 +509,7 @@ struct CarWallpaperBindingSheet: View {
                         Label("已绑定车机", systemImage: "checkmark.circle")
                     }
                 } else {
+                    CarWallpaperCompatibilityNotice()
                     if UUID(uuidString: carID) != nil {
                         Text("当前已绑定车机，扫描新二维码可重新绑定。").foregroundStyle(.secondary)
                     }
@@ -543,11 +554,7 @@ struct CarWallpaperApplySheet: View {
     var body: some View {
         CompatibleNavigation {
             Form {
-                Section("适配说明") {
-                    Text("车机壁纸目前仅适配别克和凯迪拉克大联屏车型的 KZB 壁纸格式。请先在车机上自行安装 CarVista 车机版，再同步并应用壁纸。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+                CarWallpaperCompatibilityNotice()
                 if UUID(uuidString: carID) == nil || rebinding {
                     CarWallpaperBindingFields { code in
                         run {
