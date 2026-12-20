@@ -10,10 +10,14 @@ struct CarWallpaperGalleryPicker: View {
         let title: String
         let cadillac: Bool?
 
-        static let other = Self(id: "other", title: "其他系列", cadillac: nil)
+        static let empty = Self(id: "", title: "", cadillac: nil)
     }
 
     private struct SectionFeed: Decodable { let items: [SectionChoice] }
+    private struct SectionLink: Identifiable {
+        let id: String
+        let title: String
+    }
 
     private struct Pair: Decodable, Identifiable {
         let id: String
@@ -35,7 +39,6 @@ struct CarWallpaperGalleryPicker: View {
     @State private var sectionProblem: String?
     @State private var catalog: [String: [Pair]] = [:]
     @State private var groups = GalleryCategory.savedSeriesGroups(GalleryCategory.carWallpapers.id)
-    @State private var selectedGroupID: String?
     @State private var uploading = false
     @State private var catalogRevision = 0
     @State private var showDark = false
@@ -44,14 +47,20 @@ struct CarWallpaperGalleryPicker: View {
     @State private var problem: String?
 
     private var section: SectionChoice {
-        sections.first { $0.id == selectedSectionID } ?? .other
+        sections.first { $0.id == selectedSectionID } ?? sections.first ?? .empty
     }
 
     private var legacyGroups: [SeriesGroup] {
         groups.filter { $0.hidden == 0 }
     }
     private var legacyGroup: SeriesGroup? {
-        legacyGroups.first { $0.id == selectedGroupID } ?? legacyGroups.first
+        if let group = legacyGroups.first(where: { $0.id == selectedSectionID }) { return group }
+        return sections.isEmpty ? legacyGroups.first : nil
+    }
+    private var selectedContentID: String { legacyGroup?.id ?? section.id }
+    private var sectionLinks: [SectionLink] {
+        sections.map { SectionLink(id: $0.id, title: $0.title) }
+            + legacyGroups.map { SectionLink(id: $0.id, title: $0.title) }
     }
 
     var body: some View {
@@ -60,8 +69,8 @@ struct CarWallpaperGalleryPicker: View {
                 ScrollViewReader { reader in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
-                            ForEach(sections + [.other]) { item in
-                                let selected = item.id == section.id
+                            ForEach(sectionLinks) { item in
+                                let selected = item.id == selectedContentID
                                 Button { selectedSectionID = item.id } label: {
                                     Text(item.title).font(.subheadline.weight(.medium))
                                         .lineLimit(1)
@@ -93,21 +102,21 @@ struct CarWallpaperGalleryPicker: View {
                 Text(problem).font(.footnote).foregroundStyle(.secondary)
                     .padding(.horizontal)
             }
-            if section == .other {
+            if legacyGroup != nil {
                 legacyGallery
             } else {
                 pairedGallery
             }
         }
         .task { await reloadSections() }
-        .task(id: section.id) {
+        .task { await reloadGroups() }
+        .task(id: selectedContentID) {
             problem = nil
-            if section == .other { await reloadGroups() }
-            else { await reloadPairs(section) }
+            if legacyGroup == nil && !section.id.isEmpty { await reloadPairs(section) }
         }
-        .task(id: reduceMotion || section == .other) {
+        .task(id: reduceMotion || legacyGroup != nil) {
             showDark = false
-            guard !reduceMotion, section != .other else { return }
+            guard !reduceMotion, legacyGroup == nil, !section.id.isEmpty else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
                 withAnimation(.easeInOut(duration: 0.65)) { showDark.toggle() }
@@ -164,6 +173,11 @@ struct CarWallpaperGalleryPicker: View {
                 .padding(.horizontal)
                 .padding(.vertical, 8)
                 .disabled(download != nil)
+            } else if section.id.isEmpty {
+                Text("暂无壁纸")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 30)
             } else {
                 ProgressView().padding(.top, 30)
             }
@@ -184,7 +198,6 @@ struct CarWallpaperGalleryPicker: View {
 
     private var legacyGallery: some View {
         VStack(spacing: 8) {
-            GallerySeriesBar(groups: legacyGroups, selectedID: legacyGroup?.id, select: { selectedGroupID = $0 })
             if let group = legacyGroup {
                 if let author = group.author, !author.isEmpty {
                     Text("作者：\(author)").font(.footnote).foregroundStyle(.secondary)
@@ -200,7 +213,7 @@ struct CarWallpaperGalleryPicker: View {
                 .id("\(group.id)-\(catalogRevision)")
             } else {
                 ScrollView {
-                    Text("暂无其他系列").foregroundStyle(.secondary)
+                    Text("暂无壁纸").foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 24)
                 }
@@ -237,9 +250,11 @@ struct CarWallpaperGalleryPicker: View {
 
     private func applySections(_ items: [SectionChoice]) {
         sections = items
-        if selectedSectionID != SectionChoice.other.id && !items.contains(where: { $0.id == selectedSectionID }) {
-            selectedSectionID = items.first?.id
+        if let selectedSectionID,
+           items.contains(where: { $0.id == selectedSectionID }) || legacyGroups.contains(where: { $0.id == selectedSectionID }) {
+            return
         }
+        selectedSectionID = items.first?.id ?? legacyGroups.first?.id
     }
 
     private func reloadPairs(_ brand: SectionChoice) async {
@@ -270,6 +285,11 @@ struct CarWallpaperGalleryPicker: View {
     private func reloadGroups() async {
         if let items = await GalleryCategory.fetchSeriesGroups(GalleryCategory.carWallpapers.id), !Task.isCancelled {
             groups = items
+            if let selectedSectionID,
+               sections.contains(where: { $0.id == selectedSectionID }) || legacyGroups.contains(where: { $0.id == selectedSectionID }) {
+                return
+            }
+            selectedSectionID = sections.first?.id ?? legacyGroups.first?.id
         }
     }
 
