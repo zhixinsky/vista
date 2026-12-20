@@ -47,7 +47,7 @@ struct UserSeriesView: View {
     @State private var page = Page.series
     @State private var series: [UploadedSeries] = []
     @State private var loaded = false
-    @State private var picking = false
+    @State private var photoSelectionTarget: PhotoSelectionTarget?
     @State private var busy = false
     @State private var title = ""
     @State private var author = ""
@@ -100,6 +100,11 @@ struct UserSeriesView: View {
         let seriesID: String
         let asset: UploadedSeries.Asset
         var id: String { asset.id }
+    }
+
+    private struct PhotoSelectionTarget: Identifiable {
+        let id: String
+        let preservesOriginal: Bool
     }
 
     private var titleLength: Int {
@@ -156,10 +161,12 @@ struct UserSeriesView: View {
             }
             .task { await load() }
             .refreshable { await perform { try await refresh() } }
-            .sheet(isPresented: $picking) {
-                SeriesPhotoPicker(preservesOriginal: uploadCarScreen != nil) { selection in
-                    picking = false
-                    if !selection.isEmpty { photos = selection.map { SelectedSeriesPhoto(provider: $0) }; message = nil }
+            .sheet(item: $photoSelectionTarget) { target in
+                SeriesPhotoPicker(preservesOriginal: target.preservesOriginal) { selection in
+                    photoSelectionTarget = nil
+                    guard !selection.isEmpty else { return }
+                    photos = selection.map { SelectedSeriesPhoto(provider: $0) }
+                    show(.upload(target.id))
                 }
             }
             .sheet(item: $preview) { item in
@@ -309,7 +316,7 @@ struct UserSeriesView: View {
             }
         }
         Section {
-            Button { beginUpload(item.id) } label: {
+            Button { beginUpload(item) } label: {
                 Label("添加壁纸", systemImage: "plus")
             }
             if !item.items.isEmpty {
@@ -374,7 +381,9 @@ struct UserSeriesView: View {
                     carScreenPicker($uploadCarScreen)
                 }
             }
-            Button(photos.isEmpty ? "选择照片" : "重新选择照片") { picking = true }
+            Button(photos.isEmpty ? "选择照片" : "重新选择照片") {
+                photoSelectionTarget = PhotoSelectionTarget(id: item.id, preservesOriginal: screen != nil)
+            }
                 .disabled(isCar && screen == nil)
             if !photos.isEmpty {
                 LazyVGrid(columns: WallpaperGridPreview.columns, spacing: 12) {
@@ -413,10 +422,14 @@ struct UserSeriesView: View {
         show(.detail(id))
     }
 
-    private func beginUpload(_ id: String) {
+    private func beginUpload(_ item: UploadedSeries) {
         photos = []
-        uploadCarScreen = series.first { $0.id == id }?.car_screen
-        show(.upload(id))
+        uploadCarScreen = item.car_screen
+        if item.parent_id == GalleryCategory.carWallpapers.id, uploadCarScreen == nil {
+            show(.upload(item.id))
+        } else {
+            photoSelectionTarget = PhotoSelectionTarget(id: item.id, preservesOriginal: uploadCarScreen != nil)
+        }
     }
 
     private func goBack() {
