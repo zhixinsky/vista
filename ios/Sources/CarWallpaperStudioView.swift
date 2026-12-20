@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
+import UniformTypeIdentifiers
 
 private let carWallpaperPageSize = 12
 
@@ -595,6 +596,11 @@ struct CarWallpaperBindingSheet: View {
                     }
                     CarWallpaperBindingFields(bind: bind)
                 }
+                if let car = UUID(uuidString: carID) {
+                    NavigationLink(destination: CarWallpaperDiagnosticsView(car: car)) {
+                        Label("车机诊断日志", systemImage: "doc.text")
+                    }
+                }
                 if busy { ProgressView("正在绑定…") }
                 if let problem { Text(problem).foregroundStyle(.secondary) }
             }
@@ -618,6 +624,77 @@ struct CarWallpaperBindingSheet: View {
                 problem = error.localizedDescription
             }
         }
+    }
+}
+
+private struct CarWallpaperDiagnosticsView: View {
+    let car: UUID
+    @State private var latest: ServiceClient.CarWallpaperDiagnostics?
+    @State private var loading = false
+    @State private var problem: String?
+    @State private var exporting = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if loading { ProgressView("正在读取…") }
+                if let problem { Text(problem).foregroundStyle(.secondary) }
+                if let latest {
+                    Text("上传时间 " + Date(timeIntervalSince1970: latest.uploadedAt / 1000).formatted())
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Text(verbatim: latest.log)
+                        .font(.system(.footnote, design: .monospaced))
+                        .textSelection(.enabled)
+                } else if !loading && problem == nil {
+                    Text("暂无日志。请先在车机 CarVista 的「管理 → 壁纸诊断日志」点「上传到手机」。")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+        }
+        .navigationTitle("车机诊断日志")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button("刷新") { Task { await load() } }.disabled(loading)
+            Button("导出") { exporting = true }.disabled(latest == nil || loading)
+        }
+        .task { await load() }
+        .fileExporter(isPresented: $exporting, document: latest.map { CarWallpaperLogDocument(text: $0.log) },
+                      contentType: .plainText, defaultFilename: "CarVista-车机壁纸诊断") { result in
+            if case .failure(let error) = result { problem = error.localizedDescription }
+        }
+    }
+
+    @MainActor private func load() async {
+        guard !loading else { return }
+        loading = true
+        problem = nil
+        defer { loading = false }
+        do {
+            latest = try await ServiceClient.shared.carWallpaperDiagnostics(car: car)
+        } catch is CancellationError {
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+}
+
+private struct CarWallpaperLogDocument: FileDocument {
+    static let readableContentTypes: [UTType] = [.plainText]
+    let text: String
+
+    init(text: String) { self.text = text }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents, let text = String(data: data, encoding: .utf8) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        self.text = text
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: Data(text.utf8))
     }
 }
 

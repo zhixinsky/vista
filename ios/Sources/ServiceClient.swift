@@ -266,6 +266,19 @@ actor ServiceClient {
         return try JSONDecoder().decode(CarWallpaperSyncStatus.self, from: data).state
     }
 
+    struct CarWallpaperDiagnostics: Decodable {
+        let log: String
+        let uploadedAt: Double
+    }
+
+    func carWallpaperDiagnostics(car: UUID) async throws -> CarWallpaperDiagnostics? {
+        struct Response: Decodable { let latest: CarWallpaperDiagnostics? }
+        let data = try await wallpaperSyncRequest(
+            "cars/\(car.uuidString.lowercased())/diagnostics", method: "GET"
+        )
+        return try JSONDecoder().decode(Response.self, from: data).latest
+    }
+
     private struct CarWallpaperSyncStatus: Decodable { let state: String }
 
     private func wallpaperSyncRequest(_ path: String, method: String, body: Data? = nil,
