@@ -232,7 +232,6 @@ struct WallpaperGalleryView: View {
                 withAnimation { proxy.scrollTo(value, anchor: .center) }
             }
         }
-        .padding(.bottom, usesUpdatedCategories ? 5 : 0)
     }
 
     @ViewBuilder
