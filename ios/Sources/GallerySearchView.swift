@@ -53,6 +53,7 @@ private struct GallerySearchResult: Identifiable {
 private struct GallerySearchBatch {
     var items: [GallerySearchResult] = []
     var incomplete = false
+    var series: [SeriesHomeEntry] = []
 
     mutating func append(_ other: Self) {
         items.append(contentsOf: other.items)
@@ -109,8 +110,10 @@ private enum GallerySearchIndex {
     private static func series(_ category: GalleryCategory, includeHidden: Bool) async -> GallerySearchBatch {
         let loaded = await GalleryCategory.fetchSeriesGroups(category.id)
         let groups = loaded ?? GalleryCategory.savedSeriesGroups(category.id)
-        var result = GallerySearchBatch(incomplete: loaded == nil)
-        for group in groups where group.hidden == 0 || includeHidden {
+        let visibleGroups = groups.filter { $0.hidden == 0 || includeHidden }
+        var result = GallerySearchBatch(incomplete: loaded == nil,
+                                        series: visibleGroups.map { SeriesHomeEntry(group: $0, parent: category) })
+        for group in visibleGroups {
             guard !Task.isCancelled else { break }
             let name = "\(category.title) · \(group.title)"
             let isDefault = group.isDefault == true ||
@@ -162,10 +165,15 @@ struct GallerySearchView: View {
     let includeHidden: Bool
     let use: (GalleryPick) -> Void
     let useCarPhotos: ([GalleryPick]) -> Void
+    let openCategory: (GalleryCategory, String?) -> Void
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var model: WorkshopModel
+    @AppStorage("CarVistaRecentGallerySearches") private var recentSearchData = Data()
+    @FocusState private var searchFocused: Bool
     @State private var query = ""
+    @State private var activeQuery = ""
     @State private var results: [GallerySearchResult] = []
+    @State private var seriesByCategory: [String: [SeriesHomeEntry]] = [:]
     @State private var loading = true
     @State private var incomplete = false
     @State private var reloadID = 0
@@ -183,8 +191,26 @@ struct GallerySearchView: View {
     private var searchText: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var commonsCategory: GalleryCategory? { categories.first { $0.kind == "commons" } }
 
+    private var recentSearches: [String] {
+        (try? JSONDecoder().decode([String].self, from: recentSearchData)) ?? []
+    }
+
+    private var seriesEntries: [SeriesHomeEntry] {
+        categories.flatMap { seriesByCategory[$0.id] ?? [] }.filter { $0.count > 0 }
+    }
+
+    private var suggestedSearches: [String] {
+        var seen = Set<String>()
+        let titles = seriesEntries.map(\.title).filter { !["默认", "默认系列", "未分组"].contains($0) }
+        return Array((titles + categories.map(\.title)).filter {
+            let key = GallerySearchResult.normalized($0)
+            return !key.isEmpty && seen.insert(key).inserted
+        }.prefix(6))
+    }
+
     private var matches: [GallerySearchResult] {
-        let terms = GallerySearchResult.normalized(searchText).split(separator: " ").map(String.init)
+        guard activeQuery == searchText else { return [] }
+        let terms = GallerySearchResult.normalized(activeQuery).split(separator: " ").map(String.init)
         guard !terms.isEmpty else { return [] }
         var seen = Set<String>()
         let local = results.compactMap { item -> (GallerySearchResult, Int)? in
@@ -195,26 +221,33 @@ struct GallerySearchView: View {
             let order = left.0.title.localizedStandardCompare(right.0.title)
             return order == .orderedSame ? left.0.id < right.0.id : order == .orderedAscending
         }.map { $0.0 }
-        return local + (commonsResultQuery == searchText ? commonsResults : [])
+        return local + (commonsResultQuery == activeQuery ? commonsResults : [])
     }
 
     var body: some View {
         CompatibleNavigation {
-            List {
+            VStack(spacing: 0) {
+                searchBar
                 if searchText.isEmpty {
-                    Text("输入壁纸名称、作者或系列名").foregroundStyle(.secondary)
+                    discovery
                 } else {
-                    searchResults
+                    List { searchResults }
+                        .modifier(GallerySearchKeyboardDismissal())
                 }
             }
+            .background(Color(uiColor: .systemBackground))
             .navigationTitle("搜索壁纸")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: "壁纸名称、作者或系列")
-            .toolbar { Button("关闭") { dismiss() } }
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
         }
+        .tint(CanvasTheme.accent)
+        .modifier(GallerySearchSheetHeight(searchFocused: searchFocused))
         .task(id: reloadID) { await loadIndex() }
-        .task(id: searchText) { await searchCommons(searchText) }
+        .task(id: searchText) { await search(searchText) }
         .task(id: downloading?.id) {
             if let downloading { await importWallpaper(downloading) }
         }
@@ -227,6 +260,170 @@ struct GallerySearchView: View {
         .alert("无法下载这张壁纸", isPresented: $importFailed) {
             Button("好", role: .cancel) {}
         }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("壁纸名称、作者或系列", text: $query)
+                    .focused($searchFocused)
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.search)
+                    .onSubmit {
+                        rememberSearch(searchText)
+                        searchFocused = false
+                    }
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 32, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清空关键词")
+                }
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, query.isEmpty ? 14 : 4)
+            .frame(minHeight: 44)
+            .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+            if searchFocused {
+                Button("取消") {
+                    query = ""
+                    searchFocused = false
+                }
+                .fixedSize()
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private var discovery: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                if !recentSearches.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("最近搜索").font(.headline)
+                            Spacer()
+                            Button("清空") { recentSearchData = Data() }.font(.subheadline)
+                        }
+                        keywordGrid(recentSearches, recent: true)
+                    }
+                }
+                if !suggestedSearches.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("热门搜索").font(.headline)
+                        keywordGrid(suggestedSearches)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("探索壁纸").font(.headline)
+                        Text("发现更多精彩").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    explorationGrid
+                }
+            }
+            .padding(16)
+        }
+        .modifier(GallerySearchKeyboardDismissal())
+    }
+
+    private func keywordGrid(_ keywords: [String], recent: Bool = false) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8, alignment: .leading)],
+                  alignment: .leading, spacing: 8) {
+            ForEach(keywords, id: \.self) { keyword in
+                let featured = !recent && keyword == keywords.first
+                Button {
+                    query = keyword
+                    searchFocused = false
+                    rememberSearch(keyword)
+                } label: {
+                    Text(keyword)
+                        .font(.subheadline.weight(featured ? .semibold : .medium))
+                        .lineLimit(1)
+                        .foregroundStyle(featured ? CanvasTheme.accent : Color.primary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(featured ? CanvasTheme.accent.opacity(0.12) : Color(uiColor: .tertiarySystemFill),
+                                    in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    if recent {
+                        Button(role: .destructive) { removeRecentSearch(keyword) } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var explorationGrid: some View {
+        let entries = Array(seriesEntries.filter { $0.cover != nil }.prefix(4))
+        let coveredCategories = Set(entries.map { $0.parent.id })
+        let fallbackCount = max(0, 4 - entries.count)
+        let fallback = categories.filter { !coveredCategories.contains($0.id) }.compactMap { category in
+            results.first { item in
+                item.preview != nil && (item.category == category.title || item.category.hasPrefix(category.title + " · "))
+            }.map { (category, $0.preview) }
+        }
+        return LazyVGrid(columns: WallpaperGridPreview.columns, spacing: 12) {
+            ForEach(entries, id: \.self) { entry in
+                explorationCard(entry.title, cover: entry.cover, count: entry.count) {
+                    openCategory(entry.parent, entry.id)
+                }
+            }
+            ForEach(Array(fallback.prefix(fallbackCount).map { $0.0 })) { category in
+                explorationCard(category.title, cover: fallback.first { $0.0.id == category.id }?.1) {
+                    openCategory(category, nil)
+                }
+            }
+            if entries.isEmpty && fallback.isEmpty {
+                if loading {
+                    ProgressView("正在加载分类…").font(.footnote)
+                } else {
+                    Text("暂无可探索的系列").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func explorationCard(_ title: String, cover: URL?, count: Int? = nil,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                GalleryImage(url: cover, mode: .fill)
+                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .accessibilityHidden(true)
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                if let count {
+                    Text("\(count) 张").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(Color.primary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func rememberSearch(_ keyword: String) {
+        let value = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = GallerySearchResult.normalized(value)
+        guard !key.isEmpty else { return }
+        let updated = [value] + recentSearches.filter { GallerySearchResult.normalized($0) != key }
+        if let data = try? JSONEncoder().encode(Array(updated.prefix(6))) { recentSearchData = data }
+    }
+
+    private func removeRecentSearch(_ keyword: String) {
+        if let data = try? JSONEncoder().encode(recentSearches.filter { $0 != keyword }) { recentSearchData = data }
     }
 
     @ViewBuilder
@@ -268,10 +465,25 @@ struct GallerySearchView: View {
                 Task { await loadCommons(requested, cursor: cursor, requestID: requestID) }
             }
         }
-        if loading || commonsLoading {
+        if loading || commonsLoading || activeQuery != searchText {
             ProgressView("正在搜索…")
-        } else if hits.isEmpty && !incomplete && !commonsFailed {
-            Text("没有找到匹配的壁纸").foregroundStyle(.secondary)
+        } else if hits.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: "photo.badge.magnifyingglass")
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("没有找到相关壁纸").font(.headline)
+                Text("试试其他关键词，或者探索其他系列。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button("清除关键词") {
+                    query = ""
+                    searchFocused = false
+                }
+                .buttonStyle(.borderless)
+            }
+            .padding(.vertical, 8)
         }
         if incomplete && !loading {
             Text("部分图库暂未能完整加载").font(.footnote).foregroundStyle(.secondary)
@@ -292,33 +504,46 @@ struct GallerySearchView: View {
         loading = true
         incomplete = false
         results = []
-        await withTaskGroup(of: GallerySearchBatch.self) { group in
+        for category in categories where category.kind == "series" {
+            seriesByCategory[category.id] = GalleryCategory.savedSeriesGroups(category.id)
+                .filter { $0.hidden == 0 || includeHidden }
+                .map { SeriesHomeEntry(group: $0, parent: category) }
+        }
+        await withTaskGroup(of: (GalleryCategory, GallerySearchBatch).self) { group in
             for category in categories where category.kind != "commons" {
-                group.addTask { await GallerySearchIndex.load(category, includeHidden: includeHidden) }
+                group.addTask { (category, await GallerySearchIndex.load(category, includeHidden: includeHidden)) }
             }
-            for await batch in group {
+            for await (category, batch) in group {
                 guard !Task.isCancelled else { return }
                 results.append(contentsOf: batch.items)
                 incomplete = incomplete || batch.incomplete
+                if category.kind == "series" { seriesByCategory[category.id] = batch.series }
             }
         }
         if !Task.isCancelled { loading = false }
     }
 
-    private func searchCommons(_ requested: String) async {
+    private func search(_ requested: String) async {
+        guard !Task.isCancelled, requested == searchText else { return }
         let requestID = UUID()
         commonsRequestID = requestID
+        activeQuery = ""
         visibleCount = 30
         commonsResults = []
         commonsCursor = nil
         commonsResultQuery = requested
         commonsLoading = false
         commonsFailed = false
-        guard !requested.isEmpty, commonsCategory != nil else { return }
+        guard !requested.isEmpty else { return }
         do {
-            try await Task.sleep(nanoseconds: 450_000_000)
-            await loadCommons(requested, cursor: nil, requestID: requestID)
-        } catch {}
+            try await Task.sleep(nanoseconds: 300_000_000)
+            guard requested == searchText, requestID == commonsRequestID else { return }
+            activeQuery = requested
+            rememberSearch(requested)
+            if commonsCategory != nil { await loadCommons(requested, cursor: nil, requestID: requestID) }
+        } catch {
+            return
+        }
     }
 
     private func loadCommons(_ requested: String, cursor: CommonsPhotoAPI.Cursor?, requestID: UUID) async {
@@ -373,5 +598,50 @@ struct GallerySearchView: View {
         } catch {
             if !Task.isCancelled { importFailed = true }
         }
+    }
+}
+
+private struct GallerySearchKeyboardDismissal: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16, *) {
+            content.scrollDismissesKeyboard(.interactively)
+        } else {
+            content
+        }
+    }
+}
+
+private struct GallerySearchSheetHeight: ViewModifier {
+    let searchFocused: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 16, *) {
+            content.modifier(GallerySearchDetents(searchFocused: searchFocused))
+        } else {
+            content
+        }
+    }
+}
+
+@available(iOS 16, *)
+private struct GallerySearchDetents: ViewModifier {
+    let searchFocused: Bool
+    private static let initialHeight: PresentationDetent = .fraction(0.65)
+    @State private var selection = GallerySearchDetents.initialHeight
+    @State private var previousHeight: PresentationDetent?
+
+    func body(content: Content) -> some View {
+        content
+            .presentationDetents([Self.initialHeight, .large], selection: $selection)
+            .presentationDragIndicator(.visible)
+            .onCompatibleChange(of: searchFocused) { _, focused in
+                if focused {
+                    previousHeight = selection
+                    selection = .large
+                } else if let previousHeight {
+                    selection = previousHeight
+                    self.previousHeight = nil
+                }
+            }
     }
 }

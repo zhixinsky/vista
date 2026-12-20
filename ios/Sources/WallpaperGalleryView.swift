@@ -169,6 +169,10 @@ struct WallpaperGalleryView: View {
             }, useCarPhotos: { picks in
                 showingSearch = false
                 useCarPhotos(picks)
+            }, openCategory: { category, groupID in
+                focusSeriesGroupID = groupID
+                source = category
+                showingSearch = false
             })
         }
     }
