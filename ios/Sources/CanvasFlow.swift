@@ -300,7 +300,14 @@ struct CanvasHistoryView: View {
                         }
                     }
                     Spacer(minLength: 4)
-                    sharingBadge(shared: shared)
+                    if shared {
+                        Text("已共享")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(CanvasTheme.accent)
+                            .padding(.horizontal, 7).padding(.vertical, 4)
+                            .background(CanvasTheme.accent.opacity(0.12), in: Capsule())
+                            .fixedSize()
+                    }
                 }.padding(.vertical, 5)
             }
             .buttonStyle(.plain)
@@ -434,15 +441,6 @@ struct CanvasHistoryView: View {
                 }
                 .compatibleDetents([.medium])
             }
-    }
-
-    private func sharingBadge(shared: Bool) -> some View {
-        Text(shared ? "已共享" : "未共享")
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(shared ? CanvasTheme.accent : Color.secondary)
-            .padding(.horizontal, 7).padding(.vertical, 4)
-            .background(shared ? CanvasTheme.accent.opacity(0.12) : Color(uiColor: .tertiarySystemFill), in: Capsule())
-            .fixedSize()
     }
 
     private func lookupCode() {
