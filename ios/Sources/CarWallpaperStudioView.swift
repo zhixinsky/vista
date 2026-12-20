@@ -595,11 +595,6 @@ struct CarWallpaperBindingSheet: View {
                     }
                     CarWallpaperBindingFields(bind: bind)
                 }
-                if let car = UUID(uuidString: carID) {
-                    NavigationLink(destination: CarWallpaperDiagnosticsView(car: car)) {
-                        Label("车机诊断日志", systemImage: "doc.text")
-                    }
-                }
                 if busy { ProgressView("正在绑定…") }
                 if let problem { Text(problem).foregroundStyle(.secondary) }
             }
