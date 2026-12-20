@@ -63,6 +63,7 @@ struct CanvasHomeView: View {
                 ComposeWallpaperView(
                     galleryImport: $galleryImport,
                     isVisible: tab == .wallpaper,
+                    showsAlignedHeader: true,
                     openGallery: { tab = .gallery },
                     openShared: {
                         gallerySource = .share
@@ -122,7 +123,7 @@ private extension View {
             .frame(minHeight: 44)
             .padding(.horizontal, 16)
             .padding(.top, 8)
-            .padding(.bottom, 12)
+            .padding(.bottom, 4)
             .background(pageBackground, ignoresSafeAreaEdges: .top)
         }
         .background(pageBackground)

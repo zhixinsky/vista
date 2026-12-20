@@ -19,6 +19,7 @@ struct ComposeWallpaperView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var galleryImport: GalleryImport?
     private let isVisible: Bool
+    private let showsAlignedHeader: Bool
     private let openGallery: (() -> Void)?
     private let openShared: (() -> Void)?
     private let openSeries: ((GalleryCategory) -> Void)?
@@ -74,6 +75,7 @@ struct ComposeWallpaperView: View {
     init(
         galleryImport: Binding<GalleryImport?> = .constant(nil),
         isVisible: Bool = true,
+        showsAlignedHeader: Bool = false,
         openGallery: (() -> Void)? = nil,
         openShared: (() -> Void)? = nil,
         openSeries: ((GalleryCategory) -> Void)? = nil,
@@ -81,6 +83,7 @@ struct ComposeWallpaperView: View {
     ) {
         _galleryImport = galleryImport
         self.isVisible = isVisible
+        self.showsAlignedHeader = showsAlignedHeader
         self.openGallery = openGallery
         self.openShared = openShared
         self.openSeries = openSeries
@@ -93,14 +96,58 @@ struct ComposeWallpaperView: View {
     private var locked: Bool { loading || savingPhoto || model.busy }
     private var renderKey: String { "\(photo?.id.uuidString ?? "empty")-\(String(describing: photo?.adjustment))-\(outputLabel)" }
 
-    var body: some View {
+    private var brandTitle: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("CarVista").font(.title.bold())
+                Text("v\(CanvasTheme.version)").font(.caption).foregroundStyle(.secondary)
+            }
+            Text("让你的 CarPlay 焕然一新").foregroundStyle(.secondary)
+        }
+    }
+
+    private var brandMark: some View {
+        Image("BrandMark").resizable()
+            .frame(width: 58, height: 58)
+            .clipShape(RoundedRectangle(cornerRadius: 15))
+    }
+
+    private var carBindingButton: some View {
+        Button { showingCarBinding = true } label: {
+            Image(systemName: "qrcode.viewfinder")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(CanvasTheme.accent)
+                .frame(width: 32, height: 32)
+                .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                .frame(width: 44, height: 44, alignment: showsAlignedHeader ? .top : .center)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("扫码绑定车机")
+        .accessibilityIdentifier("maker.bindCar")
+    }
+
+    private var wallpaperHeader: some View {
+        HStack(alignment: .top, spacing: 14) {
+            brandMark
+            brandTitle
+            Spacer(minLength: 0)
+            carBindingButton
+        }
+        .padding(.bottom, 18)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: 680)
+        .frame(maxWidth: .infinity)
+        .background(Color(uiColor: .systemGroupedBackground), ignoresSafeAreaEdges: .top)
+    }
+
+    private var wallpaperContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                HStack(spacing: 14) {
-                    Image("BrandMark").resizable().frame(width: 58, height: 58).clipShape(RoundedRectangle(cornerRadius: 15))
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack { Text("CarVista").font(.title.bold()); Text("v\(CanvasTheme.version)").font(.caption).foregroundStyle(.secondary) }
-                        Text("让你的 CarPlay 焕然一新").foregroundStyle(.secondary)
+                if !showsAlignedHeader {
+                    HStack(spacing: 14) {
+                        brandMark
+                        brandTitle
                     }
                 }
                 VStack(spacing: 14) {
@@ -317,24 +364,33 @@ struct ComposeWallpaperView: View {
             .padding(.top, 4)
             .padding(.bottom, 20)
             .frame(maxWidth: 680).frame(maxWidth: .infinity)
-        }.background(Color(uiColor: .systemGroupedBackground)).tint(CanvasTheme.accent)
-            .navigationTitle("").navigationBarTitleDisplayMode(.inline).compatibleNavigationBarVisible()
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { showingCarBinding = true } label: {
-                        Image(systemName: "qrcode.viewfinder")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(CanvasTheme.accent)
-                            .frame(width: 32, height: 32)
-                            .background(Color(uiColor: .tertiarySystemFill), in: Circle())
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("扫码绑定车机")
-                    .accessibilityIdentifier("maker.bindCar")
-                }
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .tint(CanvasTheme.accent)
+    }
+
+    @ViewBuilder
+    private var wallpaperPage: some View {
+        if showsAlignedHeader {
+            let page = wallpaperContent.safeAreaInset(edge: .top, spacing: 0) { wallpaperHeader }
+            if #available(iOS 16, *) {
+                page.toolbar(.hidden, for: .navigationBar)
+            } else {
+                page.navigationBarHidden(true)
             }
+        } else {
+            wallpaperContent
+                .navigationTitle("")
+                .navigationBarTitleDisplayMode(.inline)
+                .compatibleNavigationBarVisible()
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarTrailing) { carBindingButton }
+                }
+        }
+    }
+
+    var body: some View {
+        wallpaperPage
             .onAppear {
                 initialize()
                 if canLoadHome { model.refreshHomeCarPlayStatus() }
