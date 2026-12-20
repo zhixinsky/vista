@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 
-private struct CommonsPhoto: Identifiable {
+struct CommonsPhoto: Identifiable {
     let id: Int
     let title: String
     let original: URL
@@ -16,7 +16,7 @@ private struct CommonsPhoto: Identifiable {
     var isUltrawide: Bool { width >= 2560 && Double(width) / Double(height) >= 3.5 }
 }
 
-private enum CommonsPhotoAPI {
+enum CommonsPhotoAPI {
     private struct Feed: Decodable {
         let query: Results?
         let continuation: Cursor?
@@ -232,7 +232,7 @@ struct CommonsWallpaperGalleryView: View {
     }
 }
 
-private struct CommonsPhotoDetail: View {
+struct CommonsPhotoDetail: View {
     @EnvironmentObject private var model: WorkshopModel
     @Environment(\.dismiss) private var dismiss
     let photo: CommonsPhoto

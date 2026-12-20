@@ -281,6 +281,21 @@ extension View {
     }
 }
 
+struct HeaderGlassIcon: View {
+    let systemName: String
+    var color = Color.primary
+    var interactive = false
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: 20))
+            .foregroundStyle(color)
+            .frame(width: 44, height: 44)
+            .compatibleHeaderGlass(interactive: interactive)
+            .contentShape(Rectangle())
+    }
+}
+
 private struct LegacyChangeObserver<Value: Equatable>: ViewModifier {
     let value: Value
     let initial: Bool

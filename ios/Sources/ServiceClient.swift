@@ -442,9 +442,19 @@ actor ServiceClient {
     }
 
     func fetchShares(sort: ShareSort = .likes) async -> [SharedWallpaper]? {
+        await fetchShareFeed(sort: sort, entireGallery: false)?.items.map(SharedWallpaper.init)
+    }
+
+    func fetchGalleryShares() async -> (items: [SharedWallpaper], complete: Bool)? {
+        guard let feed = await fetchShareFeed(sort: .latest, entireGallery: true) else { return nil }
+        return (feed.items.map(SharedWallpaper.init), feed.complete == true || feed.items.count < 100)
+    }
+
+    private func fetchShareFeed(sort: ShareSort, entireGallery: Bool) async -> ShareFeed? {
         guard ServiceGate.enabled else { return nil }
         var url = URLComponents(url: Self.endpoint("v1/shares"), resolvingAgainstBaseURL: false)!
         url.queryItems = [URLQueryItem(name: "sort", value: sort.rawValue)]
+        if entireGallery { url.queryItems?.append(URLQueryItem(name: "scope", value: "all")) }
         var request = URLRequest(url: url.url!, timeoutInterval: 20)
         if let token = await ensureToken() {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -452,9 +462,9 @@ actor ServiceClient {
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
-            let items = try JSONDecoder().decode(ShareFeed.self, from: data).items.map(SharedWallpaper.init)
-            if sort == .likes { CatalogLibrary.rememberData(data, name: "shares") }
-            return items
+            let feed = try JSONDecoder().decode(ShareFeed.self, from: data)
+            if !entireGallery && sort == .likes { CatalogLibrary.rememberData(data, name: "shares") }
+            return feed
         } catch { return nil }
     }
 

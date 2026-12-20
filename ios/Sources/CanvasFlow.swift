@@ -194,12 +194,7 @@ struct CanvasHistoryView: View {
                 .disabled(model.history.isEmpty || model.busy)
         } label: {
             if showsPageHeader {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 20))
-                    .foregroundStyle(Color.primary)
-                    .frame(width: 44, height: 44)
-                    .compatibleHeaderGlass(interactive: true)
-                    .contentShape(Rectangle())
+                HeaderGlassIcon(systemName: "ellipsis", interactive: true)
             } else {
                 Label("壁纸工具", systemImage: "ellipsis.circle")
             }

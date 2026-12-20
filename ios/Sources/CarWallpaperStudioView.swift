@@ -3,12 +3,8 @@ import SwiftUI
 
 private let carWallpaperPageSize = 12
 
-struct CarWallpaperGalleryPicker: View {
-    var allowsDual = true
-    var compactCategories = false
-    let use: ([GalleryPick]) -> Void
-
-    private struct SectionChoice: Decodable, Hashable, Identifiable {
+enum CarWallpaperGalleryCatalog {
+    struct SectionChoice: Decodable, Hashable, Identifiable {
         let id: String
         let title: String
         let cadillac: Bool?
@@ -23,12 +19,7 @@ struct CarWallpaperGalleryPicker: View {
     }
 
     private struct SectionFeed: Decodable { let items: [SectionChoice] }
-    private struct SectionLink: Identifiable {
-        let id: String
-        let title: String
-    }
-
-    private struct Pair: Decodable, Identifiable {
+    struct Pair: Decodable, Identifiable {
         let id: String
         let title: String
         let light: RemoteAsset
@@ -36,6 +27,52 @@ struct CarWallpaperGalleryPicker: View {
     }
 
     private struct PairFeed: Decodable { let items: [Pair] }
+    private static let sectionCacheKey = "car-pair-groups"
+
+    static func savedSections() -> [SectionChoice]? {
+        guard let data = CatalogLibrary.savedData(sectionCacheKey) else { return nil }
+        return (try? JSONDecoder().decode(SectionFeed.self, from: data))?.items
+    }
+
+    static func sections() async throws -> [SectionChoice] {
+        var request = URLRequest(url: ServiceGate.join("v1/car-wallpaper/gallery/pair-groups"), timeoutInterval: 12)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let feed = try JSONDecoder().decode(SectionFeed.self, from: data)
+        try Task.checkCancellation()
+        CatalogLibrary.rememberData(data, name: sectionCacheKey)
+        return feed.items
+    }
+
+    static func savedPairs(_ section: SectionChoice) -> [Pair]? {
+        guard let data = CatalogLibrary.savedData("car-pairs-\(section.id)") else { return nil }
+        return (try? JSONDecoder().decode(PairFeed.self, from: data))?.items
+    }
+
+    static func pairs(_ section: SectionChoice) async throws -> [Pair] {
+        let url = ServiceGate.join("v1/car-wallpaper/gallery/pairs/\(section.id)")
+        let (data, response) = try await URLSession.shared.data(for: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let feed = try JSONDecoder().decode(PairFeed.self, from: data)
+        try Task.checkCancellation()
+        CatalogLibrary.rememberData(data, name: "car-pairs-\(section.id)")
+        return feed.items
+    }
+}
+
+struct CarWallpaperGalleryPicker: View {
+    var allowsDual = true
+    var compactCategories = false
+    let use: ([GalleryPick]) -> Void
+
+    private typealias SectionChoice = CarWallpaperGalleryCatalog.SectionChoice
+    private typealias Pair = CarWallpaperGalleryCatalog.Pair
+    private struct SectionLink: Identifiable {
+        let id: String
+        let title: String
+    }
+
     private struct Import: Identifiable {
         let id = UUID()
         let assets: [RemoteAsset]
@@ -264,22 +301,14 @@ struct CarWallpaperGalleryPicker: View {
     }
 
     private func reloadSections() async {
-        let key = "car-pair-groups"
-        if sections.isEmpty, let data = CatalogLibrary.savedData(key),
-           let cached = try? JSONDecoder().decode(SectionFeed.self, from: data) {
-            applySections(cached.items)
+        if sections.isEmpty, let cached = CarWallpaperGalleryCatalog.savedSections() {
+            applySections(cached)
         }
         guard ServiceGate.enabled else { return }
         do {
-            let url = ServiceGate.join("v1/car-wallpaper/gallery/pair-groups")
-            var request = URLRequest(url: url, timeoutInterval: 12)
-            request.cachePolicy = .reloadIgnoringLocalCacheData
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-            let feed = try JSONDecoder().decode(SectionFeed.self, from: data)
+            let items = try await CarWallpaperGalleryCatalog.sections()
             try Task.checkCancellation()
-            CatalogLibrary.rememberData(data, name: key)
-            applySections(feed.items)
+            applySections(items)
             sectionProblem = nil
         } catch {
             if !Task.isCancelled && sections.isEmpty { sectionProblem = "暂时无法加载车型分类。" }
@@ -296,22 +325,17 @@ struct CarWallpaperGalleryPicker: View {
     }
 
     private func reloadPairs(_ brand: SectionChoice) async {
-        let key = "car-pairs-\(brand.id)"
-        if let data = CatalogLibrary.savedData(key), let saved = try? JSONDecoder().decode(PairFeed.self, from: data) {
-            catalog[brand.id] = saved.items
+        if let saved = CarWallpaperGalleryCatalog.savedPairs(brand) {
+            catalog[brand.id] = saved
         }
         guard ServiceGate.enabled else {
             if catalog[brand.id] == nil { catalog[brand.id] = [] }
             return
         }
         do {
-            let url = ServiceGate.join("v1/car-wallpaper/gallery/pairs/\(brand.id)")
-            let (data, response) = try await URLSession.shared.data(from: url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-            let feed = try JSONDecoder().decode(PairFeed.self, from: data)
+            let items = try await CarWallpaperGalleryCatalog.pairs(brand)
             try Task.checkCancellation()
-            CatalogLibrary.rememberData(data, name: key)
-            catalog[brand.id] = feed.items
+            catalog[brand.id] = items
             if section == brand { problem = nil }
         } catch {
             guard !Task.isCancelled else { return }

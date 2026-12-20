@@ -39,7 +39,10 @@ struct SharedWallpaper: Identifiable, Equatable {
     }
 }
 
-struct ShareFeed: Decodable { let items: [ShareItem] }
+struct ShareFeed: Decodable {
+    let items: [ShareItem]
+    let complete: Bool?
+}
 
 struct ShareItem: Decodable {
     let id: String

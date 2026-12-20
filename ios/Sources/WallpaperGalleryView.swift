@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 
-private struct BingWallpaper: Decodable, Identifiable {
+struct BingWallpaper: Decodable, Identifiable {
     let url: String
     let urlbase: String?
     let title: String?
@@ -26,7 +26,7 @@ private struct BingWallpaper: Decodable, Identifiable {
     }
 }
 
-private enum BingGallery {
+enum BingGallery {
     static let baseURL = URL(string: "https://www.bing.com")!
     private struct Feed: Decodable { let images: [BingWallpaper] }
     private struct ArchiveEntry: Decodable {
@@ -111,6 +111,7 @@ struct WallpaperGalleryView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var categories = GalleryCategory.cached
     @State private var galleryVisible = false
+    @State private var showingSearch = false
     @EnvironmentObject private var model: WorkshopModel
     init(use: @escaping (GalleryPick) -> Void, useCarPhotos: @escaping ([GalleryPick]) -> Void,
          source: Binding<Source>, focusSeriesGroupID: Binding<String?> = .constant(nil),
@@ -161,6 +162,15 @@ struct WallpaperGalleryView: View {
         .onCompatibleChange(of: model.photoDownloadUnlocked) { _, _ in
             if !visibleSources.contains(source) { source = visibleSources.first ?? .stock }
         }
+        .sheet(isPresented: $showingSearch) {
+            GallerySearchView(categories: visibleSources, includeHidden: model.photoDownloadUnlocked, use: { pick in
+                showingSearch = false
+                use(pick)
+            }, useCarPhotos: { picks in
+                showingSearch = false
+                useCarPhotos(picks)
+            })
+        }
     }
 
     private var galleryContent: some View {
@@ -187,7 +197,11 @@ struct WallpaperGalleryView: View {
                 .font(.largeTitle.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
             Spacer()
-            galleryPlaceholder("搜索", icon: "magnifyingglass")
+            Button { showingSearch = true } label: {
+                HeaderGlassIcon(systemName: "magnifyingglass", interactive: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("搜索")
             galleryPlaceholder("筛选", icon: "slider.horizontal.3")
         }
         .padding(.horizontal, 16)
@@ -198,11 +212,7 @@ struct WallpaperGalleryView: View {
 
     private func galleryPlaceholder(_ title: String, icon: String) -> some View {
         Button(action: {}) {
-            Image(systemName: icon)
-                .font(.system(size: 20))
-                .foregroundStyle(Color.primary)
-                .frame(width: 44, height: 44)
-                .compatibleHeaderGlass()
+            HeaderGlassIcon(systemName: icon)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
@@ -225,6 +235,7 @@ struct WallpaperGalleryView: View {
                 }
                 .padding(.horizontal, usesUpdatedCategories ? 16 : 12)
                 .padding(.vertical, usesUpdatedCategories ? 0 : 8)
+                .padding(.top, usesUpdatedCategories && !showsGalleryHeader ? 8 : 0)
             }
             .background(.background)
             .onAppear { proxy.scrollTo(source, anchor: .center) }
