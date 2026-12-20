@@ -12,7 +12,6 @@ struct CarVistaApp: App {
     @StateObject private var model = WorkshopModel()
     @StateObject private var updates = AppUpdates.shared
     @StateObject private var recoveryRestartController = RespringController()
-    @State private var showGalleryActivation = false
     @State private var startedServices = false
     @State private var showRecoveryRestart = false
     @State private var recoveredWallpaperCount = 0
@@ -32,10 +31,6 @@ struct CarVistaApp: App {
                 ))
                 .environmentObject(model)
                 .task { CatalogLibrary.removeLegacyLists() }
-                .onReceive(NotificationCenter.default.publisher(for: GalleryAccess.activationRequired)) { _ in
-                    showGalleryActivation = true
-                }
-                .sheet(isPresented: $showGalleryActivation) { GalleryActivationView() }
                 .onCompatibleChange(of: scenePhase, initial: true) { _, phase in
                     if phase == .active {
                         WallpaperBackgroundRecovery.shared.scheduleIfEligible()
@@ -1533,7 +1528,7 @@ private enum NetworkCheck {
             request.cachePolicy = .reloadIgnoringLocalCacheData
             let start = Date()
             do {
-                let (data, response) = try await GalleryAccess.data(for: request, prompt: false)
+                let (data, response) = try await GalleryAccess.data(for: request)
                 return outcome(url: url, data: data, response: response as? HTTPURLResponse, error: nil, redirects: [], metrics: [:], trust: [],
                                milliseconds: NetworkCheck.elapsed(since: start), session: "URLSession.shared")
             } catch {

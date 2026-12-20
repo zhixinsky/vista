@@ -1,11 +1,9 @@
+import CryptoKit
 import Foundation
-import SwiftUI
 
 enum GalleryAccess {
-    static let activated = Notification.Name("GalleryActivated")
-    static let activationRequired = Notification.Name("GalleryActivationRequired")
-    private static var account: String { "gallery_token:" + ServiceGate.baseURL.absoluteString }
     private static let session = URLSession(configuration: .ephemeral, delegate: GalleryRedirectPolicy(), delegateQueue: nil)
+    private static let productKeys = ProductKeys()
 
     static func protects(_ url: URL) -> Bool {
         let path = url.path
@@ -13,26 +11,15 @@ enum GalleryAccess {
             .contains { path == $0 || path.hasPrefix($0 + "/") }
     }
 
-    static func data(for request: URLRequest, prompt: Bool = true) async throws -> (Data, URLResponse) {
-        guard let url = request.url, protects(url) else {
-            return try await URLSession.shared.data(for: request)
-        }
+    static func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        guard let url = request.url, protects(url) else { return try await URLSession.shared.data(for: request) }
         try validateOrigin(url)
-        guard let token = KeychainStore.read(account) else {
-            if !prompt { return try await session.data(for: request) }
-            await notify()
-            throw URLError(.userAuthenticationRequired)
+        var catalogRequest = request
+        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+            catalogRequest.setValue(version, forHTTPHeaderField: "X-CarVista-iOS-Version")
         }
-        var authorized = request
-        authorized.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        authorized.cachePolicy = .reloadIgnoringLocalCacheData
-        let result = try await session.data(for: authorized)
-        if (result.1 as? HTTPURLResponse)?.statusCode == 401 {
-            if KeychainStore.read(account) == token { KeychainStore.write(account, "") }
-            if prompt { await notify() }
-            else { return result }
-            throw URLError(.userAuthenticationRequired)
-        }
+        catalogRequest.cachePolicy = .reloadIgnoringLocalCacheData
+        let result = try await session.data(for: catalogRequest)
         if (result.1 as? HTTPURLResponse)?.statusCode == 429 {
             throw NSError(domain: "GalleryAccess", code: 429,
                           userInfo: [NSLocalizedDescriptionKey: "图库请求过多，请稍后重试。"])
@@ -40,22 +27,39 @@ enum GalleryAccess {
         return result
     }
 
-    static func activate(_ code: String) async throws {
-        let url = ServiceGate.join("v1/gallery/access")
-        try validateOrigin(url)
-        var request = URLRequest(url: url, timeoutInterval: 20)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(["code": code.trimmingCharacters(in: .whitespacesAndNewlines)])
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let issued = try? JSONDecoder().decode(ActivationResponse.self, from: data)
-        else { throw URLError(.userAuthenticationRequired) }
-        KeychainStore.write(account, issued.token, thisDeviceOnly: true)
-        guard KeychainStore.read(account) == issued.token else { throw URLError(.cannotWriteToFile) }
+    static func carProduct(id: String, cadillac: Bool) async throws -> Data {
+        let key = try await productKeys.installationKey()
+        let publicKey = base64URL(key.publicKey.x963Representation)
+        let screen = cadillac ? "cadillac" : "buick"
+        let base = ServiceGate.join("v1/car-wallpaper/gallery").appendingPathComponent(id)
+        let challenge = try await post(base.appendingPathComponent("product-challenge"),
+                                       fields: ["screen": screen, "key": publicKey])
+        let nonce = try JSONDecoder().decode(Challenge.self, from: challenge).nonce
+        let message = Data(["carvista-product-v1", id, screen, nonce].joined(separator: "\n").utf8)
+        let signature = try key.signature(for: message)
+        return try await post(base.appendingPathComponent("product"), fields: [
+            "nonce": nonce, "key": publicKey, "signature": base64URL(signature.derRepresentation)
+        ])
     }
 
-    private struct ActivationResponse: Decodable { let token: String }
+    private struct Challenge: Decodable { let nonce: String }
+
+    private static func post(_ url: URL, fields: [String: String]) async throws -> Data {
+        var request = URLRequest(url: url, timeoutInterval: 40)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(fields)
+        let (bytes, response) = try await data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        return bytes
+    }
+
+    private static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
 
     private static func validateOrigin(_ url: URL) throws {
         let base = ServiceGate.baseURL
@@ -65,8 +69,18 @@ enum GalleryAccess {
         }
     }
 
-    @MainActor private static func notify() {
-        NotificationCenter.default.post(name: activationRequired, object: nil)
+    private actor ProductKeys {
+        func installationKey() throws -> P256.Signing.PrivateKey {
+            let account = "car_product_key:" + ServiceGate.baseURL.absoluteString
+            if let stored = KeychainStore.read(account), let bytes = Data(base64Encoded: stored) {
+                return try P256.Signing.PrivateKey(rawRepresentation: bytes)
+            }
+            let key = P256.Signing.PrivateKey()
+            let encoded = key.rawRepresentation.base64EncodedString()
+            KeychainStore.write(account, encoded, thisDeviceOnly: true)
+            guard KeychainStore.read(account) == encoded else { throw URLError(.cannotWriteToFile) }
+            return key
+        }
     }
 }
 
@@ -74,39 +88,5 @@ private final class GalleryRedirectPolicy: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
-    }
-}
-
-struct GalleryActivationView: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var code = ""
-    @State private var busy = false
-    @State private var error = ""
-
-    var body: some View {
-        CompatibleNavigation {
-            Form {
-                SecureField("图库激活码", text: $code)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button(busy ? "正在激活…" : "激活") {
-                    busy = true
-                    Task {
-                        defer { busy = false }
-                        do {
-                            try await GalleryAccess.activate(code)
-                            dismiss()
-                            NotificationCenter.default.post(name: GalleryAccess.activated, object: nil)
-                        } catch {
-                            self.error = "激活失败，请检查激活码和网络。"
-                        }
-                    }
-                }
-                .disabled(busy || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if !error.isEmpty { Text(error).foregroundStyle(.red) }
-            }
-            .navigationTitle("图库授权")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
-        }
     }
 }

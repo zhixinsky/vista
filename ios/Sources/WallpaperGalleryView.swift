@@ -126,8 +126,7 @@ struct WallpaperGalleryView: View {
     }
 
     private var visibleSources: [Source] {
-        let visible = categories.filter { $0.published != 0 && ($0.hidden == 0 || model.photoDownloadUnlocked) }
-        return visible.contains(.carWallpapers) ? visible : visible + [.carWallpapers]
+        categories.filter { $0.published != 0 && ($0.hidden == 0 || model.photoDownloadUnlocked) }
     }
 
     var body: some View {

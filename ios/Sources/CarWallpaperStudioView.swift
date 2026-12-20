@@ -175,14 +175,6 @@ struct CarWallpaperGalleryPicker: View {
         }
         .task { await reloadSections() }
         .task { await reloadGroups() }
-        .onReceive(NotificationCenter.default.publisher(for: GalleryAccess.activated)) { _ in
-            Task {
-                await reloadSections()
-                await reloadGroups()
-                if legacyGroup == nil && !section.id.isEmpty { await reloadPairs(section) }
-                catalogRevision += 1
-            }
-        }
         .task(id: selectedContentID) {
             problem = nil
             visiblePairCount = carWallpaperPageSize
@@ -368,7 +360,7 @@ struct CarWallpaperGalleryPicker: View {
                 }
                 let category = GalleryCategory(id: group.id, title: group.title, kind: "catalog", hidden: group.hidden)
                 ServerWallpaperGalleryView(category: category, seriesGrid: true, pageSize: carWallpaperPageSize,
-                                           hidesGeneratedTitles: group.isUserSeries, onRefresh: {
+                                           hidesGeneratedTitles: group.isUserSeries, usesCarProduct: true, onRefresh: {
                     await reloadSections()
                     await reloadGroups()
                 }) { pick in
@@ -450,8 +442,7 @@ struct CarWallpaperGalleryPicker: View {
         do {
             var picks: [GalleryPick] = []
             for asset in request.assets {
-                let item = CatalogItem(id: asset.id, title: asset.title, remote: asset)
-                let data = try await CatalogLibrary.originalData(item)
+                let data = try await CatalogLibrary.carProduct(asset, cadillac: request.section.cadillac)
                 try Task.checkCancellation()
                 picks.append(GalleryPick(data: data, source: "car_wallpapers", assetID: asset.id,
                                          cadillacCrop: request.section.cadillac))

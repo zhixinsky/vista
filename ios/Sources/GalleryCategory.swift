@@ -174,6 +174,7 @@ struct ServerWallpaperGalleryView: View {
     let seriesGrid: Bool
     let pageSize: Int?
     let hidesGeneratedTitles: Bool
+    let usesCarProduct: Bool
     let use: (GalleryPick) -> Void
     let onRefresh: (() async -> Void)?
     @EnvironmentObject private var model: WorkshopModel
@@ -184,11 +185,12 @@ struct ServerWallpaperGalleryView: View {
     @State private var problem: String?
 
     init(category: GalleryCategory, seriesGrid: Bool = false, pageSize: Int? = nil, hidesGeneratedTitles: Bool = false,
-         onRefresh: (() async -> Void)? = nil, use: @escaping (GalleryPick) -> Void) {
+         usesCarProduct: Bool = false, onRefresh: (() async -> Void)? = nil, use: @escaping (GalleryPick) -> Void) {
         self.category = category
         self.seriesGrid = seriesGrid
         self.pageSize = pageSize
         self.hidesGeneratedTitles = hidesGeneratedTitles
+        self.usesCarProduct = usesCarProduct
         self.use = use
         self.onRefresh = onRefresh
         _items = State(initialValue: GalleryCategory.savedAssets(category.id))
@@ -227,9 +229,6 @@ struct ServerWallpaperGalleryView: View {
             }.padding(16).frame(maxWidth: 720).frame(maxWidth: .infinity)
         }
         .task(id: category.id) { await reload() }
-        .onReceive(NotificationCenter.default.publisher(for: GalleryAccess.activated)) { _ in
-            Task { await reload() }
-        }
         .refreshable {
             await onRefresh?()
             await reload()
@@ -307,7 +306,9 @@ struct ServerWallpaperGalleryView: View {
         Task {
             defer { importingID = nil }
             do {
-                let data = try await CatalogLibrary.originalData(item)
+                let data: Data
+                if usesCarProduct { data = try await CatalogLibrary.carProduct(item.remote) }
+                else { data = try await CatalogLibrary.originalData(item) }
                 use(GalleryPick(data: data, source: category.id == "test" ? "test" : "catalog", assetID: item.id))
             } catch {
                 problem = "无法导入壁纸，请重试。"
@@ -394,9 +395,6 @@ struct SeriesGalleryView: View {
             UserSeriesView(creationParentID: category.id)
         }
         .task(id: category.id) { await reload() }
-        .onReceive(NotificationCenter.default.publisher(for: GalleryAccess.activated)) { _ in
-            Task { await reload() }
-        }
         .onCompatibleChange(of: focusGroupID) { _, _ in applyFocus() }
     }
 

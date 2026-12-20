@@ -15,7 +15,7 @@ struct RemoteAsset: Codable, Equatable {
     let width: Int
     let height: Int
     let previewURL: URL
-    let originalURL: URL
+    let originalURL: URL?
     let updatedAt: String
 
     enum CodingKeys: String, CodingKey {
@@ -87,11 +87,19 @@ enum CatalogLibrary {
 
     static func originalData(_ item: CatalogItem) async throws -> Data {
         let asset = item.remote
-        let remote = ServiceClient.publicURL(asset.originalURL)
+        guard let original = asset.originalURL else { throw URLError(.resourceUnavailable) }
+        let remote = ServiceClient.publicURL(original)
         if GalleryAccess.protects(remote) { return try await protectedOriginal(remote) }
-        let ext = asset.originalURL.pathExtension.isEmpty ? "jpg" : asset.originalURL.pathExtension
-        let file = try await cachedFile(ServiceClient.publicURL(asset.originalURL), name: fileName("original", asset, ext))
+        let ext = original.pathExtension.isEmpty ? "jpg" : original.pathExtension
+        let file = try await cachedFile(remote, name: fileName("original", asset, ext))
         return try Data(contentsOf: file)
+    }
+
+    static func carProduct(_ asset: RemoteAsset, cadillac: Bool? = nil) async throws -> Data {
+        let isCadillac = cadillac ?? (asset.width == 8960 && asset.height == 1320)
+        let data = try await GalleryAccess.carProduct(id: asset.id, cadillac: isCadillac)
+        guard UIImage(data: data)?.cgImage != nil else { throw URLError(.cannotDecodeContentData) }
+        return data
     }
 
     private static func fetch(_ collection: CatalogCollection) async -> [CatalogItem]? {

@@ -602,7 +602,9 @@ struct GallerySearchView: View {
         do {
             switch item.media {
             case .catalog(let asset, let source):
-                let data = try await CatalogLibrary.originalData(asset)
+                let data: Data
+                if source == "car_wallpapers" { data = try await CatalogLibrary.carProduct(asset.remote) }
+                else { data = try await CatalogLibrary.originalData(asset) }
                 try Task.checkCancellation()
                 let pick = GalleryPick(data: data, source: source, assetID: asset.id)
                 if source == "car_wallpapers" { useCarPhotos([pick]) } else { use(pick) }
@@ -617,7 +619,7 @@ struct GallerySearchView: View {
             case .carPair(let pair, let section):
                 var picks: [GalleryPick] = []
                 for asset in [pair.light, pair.dark] {
-                    let data = try await CatalogLibrary.originalData(CatalogItem(id: asset.id, title: asset.title, remote: asset))
+                    let data = try await CatalogLibrary.carProduct(asset, cadillac: section.cadillac)
                     try Task.checkCancellation()
                     picks.append(GalleryPick(data: data, source: "car_wallpapers", assetID: asset.id,
                                              cadillacCrop: section.cadillac))

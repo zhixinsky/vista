@@ -412,10 +412,6 @@ struct ComposeWallpaperView: View {
                 await loadSeries(includeHidden: model.photoDownloadUnlocked)
             }
             .alert("已保存到相册", isPresented: $savedToPhotos) { Button("好", role: .cancel) {} }
-            .onReceive(NotificationCenter.default.publisher(for: GalleryAccess.activated)) { _ in
-                guard canLoadHome else { return }
-                Task { await loadSeries(includeHidden: model.photoDownloadUnlocked) }
-            }
             .task(id: galleryImport?.id) { await importGallerySelection() }
             .task(id: selection) { await importSelection() }
             .task(id: photo?.id) { await loadSourcePixels() }
