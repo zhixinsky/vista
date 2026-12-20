@@ -312,7 +312,11 @@ struct ComposeWallpaperView: View {
                         .background(cardColor, in: RoundedRectangle(cornerRadius: 24))
                 }
                 CarPlayStatusCard()
-            }.padding(20).frame(maxWidth: 680).frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 20)
+            .frame(maxWidth: 680).frame(maxWidth: .infinity)
         }.background(Color(uiColor: .systemGroupedBackground)).tint(CanvasTheme.accent)
             .navigationTitle("").navigationBarTitleDisplayMode(.inline).compatibleNavigationBarVisible()
             .toolbar {

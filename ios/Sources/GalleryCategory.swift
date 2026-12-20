@@ -165,22 +165,32 @@ struct SeriesHomeEntry: Identifiable, Hashable {
 struct ServerWallpaperGalleryView: View {
     let category: GalleryCategory
     let seriesGrid: Bool
+    let pageSize: Int?
     let use: (GalleryPick) -> Void
     let onRefresh: (() async -> Void)?
     @EnvironmentObject private var model: WorkshopModel
     @State private var items: [CatalogItem]
+    @State private var visibleCount: Int
     @State private var loading = false
     @State private var importingID: String?
     @State private var problem: String?
 
-    init(category: GalleryCategory, seriesGrid: Bool = false, onRefresh: (() async -> Void)? = nil,
-         use: @escaping (GalleryPick) -> Void) {
+    init(category: GalleryCategory, seriesGrid: Bool = false, pageSize: Int? = nil,
+         onRefresh: (() async -> Void)? = nil, use: @escaping (GalleryPick) -> Void) {
         self.category = category
         self.seriesGrid = seriesGrid
+        self.pageSize = pageSize
         self.use = use
         self.onRefresh = onRefresh
         _items = State(initialValue: GalleryCategory.savedAssets(category.id))
+        _visibleCount = State(initialValue: pageSize ?? 0)
     }
+
+    private var visibleItems: [CatalogItem] {
+        guard pageSize != nil else { return items }
+        return Array(items.prefix(visibleCount))
+    }
+    private var hasMore: Bool { pageSize != nil && visibleCount < items.count }
 
     var body: some View {
         ZStack {
@@ -193,12 +203,17 @@ struct ServerWallpaperGalleryView: View {
                 }
                 if seriesGrid || category.kind == "stock" {
                     LazyVGrid(columns: WallpaperGridPreview.columns, spacing: 16) {
-                        ForEach(items) { item in wallpaperButton(item) }
+                        ForEach(visibleItems) { item in wallpaperButton(item) }
                     }
                 } else {
                     LazyVStack(alignment: .leading, spacing: 16) {
-                        ForEach(items) { item in wallpaperButton(item) }
+                        ForEach(visibleItems) { item in wallpaperButton(item) }
                     }
+                }
+                if hasMore {
+                    Button("加载更多") { showNextPage() }
+                        .buttonStyle(.bordered)
+                        .frame(maxWidth: .infinity)
                 }
             }.padding(16).frame(maxWidth: 720).frame(maxWidth: .infinity)
         }
@@ -251,9 +266,15 @@ struct ServerWallpaperGalleryView: View {
         .buttonStyle(.plain).disabled(importingID != nil || model.busy)
     }
 
+    private func showNextPage() {
+        guard let pageSize else { return }
+        visibleCount = min(visibleCount + pageSize, items.count)
+    }
+
     private func reload() async {
         guard !loading else { return }
         loading = true
+        if let pageSize { visibleCount = pageSize }
         defer { loading = false }
         do {
             items = try await GalleryCategory.assets(category.id)

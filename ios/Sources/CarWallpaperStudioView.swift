@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 
+private let carWallpaperPageSize = 12
+
 struct CarWallpaperGalleryPicker: View {
     var allowsDual = true
     let use: ([GalleryPick]) -> Void
@@ -38,6 +40,7 @@ struct CarWallpaperGalleryPicker: View {
     @State private var selectedSectionID: String?
     @State private var sectionProblem: String?
     @State private var catalog: [String: [Pair]] = [:]
+    @State private var visiblePairCount = carWallpaperPageSize
     @State private var groups = GalleryCategory.savedSeriesGroups(GalleryCategory.carWallpapers.id)
     @State private var uploading = false
     @State private var catalogRevision = 0
@@ -112,6 +115,7 @@ struct CarWallpaperGalleryPicker: View {
         .task { await reloadGroups() }
         .task(id: selectedContentID) {
             problem = nil
+            visiblePairCount = carWallpaperPageSize
             if legacyGroup == nil && !section.id.isEmpty { await reloadPairs(section) }
         }
         .task(id: reduceMotion || legacyGroup != nil) {
@@ -155,7 +159,7 @@ struct CarWallpaperGalleryPicker: View {
                         .padding(.top, 30)
                 }
                 LazyVStack(spacing: 14) {
-                    ForEach(pairs) { pair in
+                    ForEach(Array(pairs.prefix(visiblePairCount))) { pair in
                         Button {
                             if allowsDual { download = Import(assets: [pair.light, pair.dark], section: section) }
                             else { pendingPair = pair }
@@ -173,6 +177,15 @@ struct CarWallpaperGalleryPicker: View {
                 .padding(.horizontal)
                 .padding(.vertical, 8)
                 .disabled(download != nil)
+                if visiblePairCount < pairs.count {
+                    Button("加载更多") {
+                        visiblePairCount = min(visiblePairCount + carWallpaperPageSize, pairs.count)
+                    }
+                    .buttonStyle(.bordered)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal)
+                    .padding(.bottom, 8)
+                }
             } else if section.id.isEmpty {
                 Text("暂无壁纸")
                     .foregroundStyle(.secondary)
@@ -204,7 +217,7 @@ struct CarWallpaperGalleryPicker: View {
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
                 }
                 let category = GalleryCategory(id: group.id, title: group.title, kind: "catalog", hidden: group.hidden)
-                ServerWallpaperGalleryView(category: category, seriesGrid: true, onRefresh: {
+                ServerWallpaperGalleryView(category: category, seriesGrid: true, pageSize: carWallpaperPageSize, onRefresh: {
                     await reloadSections()
                     await reloadGroups()
                 }) { pick in
