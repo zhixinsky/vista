@@ -809,7 +809,7 @@ private struct MakerSecondPhotoPicker: View {
                 if let problem { Text(problem).font(.footnote).padding(8) }
                 WallpaperGalleryView(use: use, useCarPhotos: { picks in
                     if let first = picks.first { use(first) }
-                }, source: $source, allowsCarDual: false)
+                }, source: $source, allowsCarDual: false, usesUpdatedCategories: true)
                 .disabled(loading)
             }
             .navigationTitle("添加壁纸")

@@ -105,6 +105,7 @@ struct WallpaperGalleryView: View {
     let useCarPhotos: ([GalleryPick]) -> Void
     let allowsCarDual: Bool
     let showsGalleryHeader: Bool
+    let usesUpdatedCategories: Bool
     @Binding var source: Source
     @Binding var focusSeriesGroupID: String?
     @Environment(\.scenePhase) private var scenePhase
@@ -113,11 +114,12 @@ struct WallpaperGalleryView: View {
     @EnvironmentObject private var model: WorkshopModel
     init(use: @escaping (GalleryPick) -> Void, useCarPhotos: @escaping ([GalleryPick]) -> Void,
          source: Binding<Source>, focusSeriesGroupID: Binding<String?> = .constant(nil),
-         allowsCarDual: Bool = true, showsGalleryHeader: Bool = false) {
+         allowsCarDual: Bool = true, showsGalleryHeader: Bool = false, usesUpdatedCategories: Bool = false) {
         self.use = use
         self.useCarPhotos = useCarPhotos
         self.allowsCarDual = allowsCarDual
         self.showsGalleryHeader = showsGalleryHeader
+        self.usesUpdatedCategories = showsGalleryHeader || usesUpdatedCategories
         _source = source
         _focusSeriesGroupID = focusSeriesGroupID
     }
@@ -209,7 +211,7 @@ struct WallpaperGalleryView: View {
     private var categoryBar: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: showsGalleryHeader ? 16 : 8) {
+                HStack(spacing: usesUpdatedCategories ? 16 : 8) {
                     ForEach(visibleSources) { item in
                         Button { source = item } label: {
                             categoryLabel(item)
@@ -220,8 +222,8 @@ struct WallpaperGalleryView: View {
                         .id(item)
                     }
                 }
-                .padding(.horizontal, showsGalleryHeader ? 16 : 12)
-                .padding(.vertical, showsGalleryHeader ? 0 : 8)
+                .padding(.horizontal, usesUpdatedCategories ? 16 : 12)
+                .padding(.vertical, usesUpdatedCategories ? 0 : 8)
             }
             .background(.background)
             .onAppear { proxy.scrollTo(source, anchor: .center) }
@@ -229,13 +231,13 @@ struct WallpaperGalleryView: View {
                 withAnimation { proxy.scrollTo(value, anchor: .center) }
             }
         }
-        .padding(.bottom, showsGalleryHeader ? 5 : 0)
+        .padding(.bottom, usesUpdatedCategories ? 5 : 0)
     }
 
     @ViewBuilder
     private func categoryLabel(_ item: Source) -> some View {
         let selected = source == item
-        if showsGalleryHeader {
+        if usesUpdatedCategories {
             Text(item.rawValue)
                 .font(.system(size: 15, weight: selected ? .semibold : .regular))
                 .foregroundStyle(selected ? CanvasTheme.accent : Color.secondary)
@@ -265,7 +267,7 @@ struct WallpaperGalleryView: View {
     private func categoryPage(_ category: Source) -> some View {
         switch category.id == Source.carWallpapers.id ? Source.carWallpapers.kind : category.kind {
         case "car_wallpapers":
-            CarWallpaperGalleryPicker(allowsDual: allowsCarDual, compactCategories: showsGalleryHeader, use: useCarPhotos)
+            CarWallpaperGalleryPicker(allowsDual: allowsCarDual, compactCategories: usesUpdatedCategories, use: useCarPhotos)
         case "stock": ServerWallpaperGalleryView(category: category, use: use)
         case "share": SharedWallpaperGalleryView(use: use)
         case "bing": BingWallpaperGalleryView(use: use)
@@ -274,7 +276,7 @@ struct WallpaperGalleryView: View {
         case "test": ServerWallpaperGalleryView(category: category, use: use)
         case "series":
             SeriesGalleryView(category: category, use: use, focusGroupID: $focusSeriesGroupID,
-                              compactCategories: showsGalleryHeader)
+                              compactCategories: usesUpdatedCategories)
         default: ServerWallpaperGalleryView(category: category, use: use)
         }
     }
