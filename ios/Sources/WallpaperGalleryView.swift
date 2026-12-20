@@ -183,15 +183,30 @@ struct WallpaperGalleryView: View {
                 CompatibleEmptyState("暂无分类", systemImage: "rectangle.stack")
             } else {
                 categoryBar
-                TabView(selection: $source) {
-                    ForEach(visibleSources) { category in
-                        categoryPage(category).tag(category)
+                if showsGalleryHeader {
+                    GeometryReader { geometry in
+                        galleryPager(bottomInset: geometry.safeAreaInsets.bottom)
+                            .ignoresSafeArea(.container, edges: .bottom)
                     }
+                } else {
+                    galleryPager(bottomInset: 0)
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+    }
+
+    private func galleryPager(bottomInset: CGFloat) -> some View {
+        TabView(selection: $source) {
+            ForEach(visibleSources) { category in
+                categoryPage(category)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        Color.clear.frame(height: bottomInset).allowsHitTesting(false)
+                    }
+                    .tag(category)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var galleryTitleBar: some View {

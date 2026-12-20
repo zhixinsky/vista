@@ -84,17 +84,8 @@ struct CanvasHomeView: View {
             }
             .tabItem { Label("壁纸", systemImage: "photo.on.rectangle") }.tag(Tab.wallpaper)
 
-            CompatibleNavigation {
-                WallpaperGalleryView(use: { pick in
-                    galleryImport = GalleryImport(data: pick.data, source: pick.source, assetID: pick.assetID)
-                    tab = .wallpaper
-                }, useCarPhotos: { photos in
-                    guard let first = photos.first else { return }
-                    galleryImport = GalleryImport(data: first.data, source: "car_wallpapers", carPhotos: photos)
-                    tab = .wallpaper
-                }, source: $gallerySource, focusSeriesGroupID: $gallerySeriesGroupID, showsGalleryHeader: true)
-            }
-            .tabItem { Label("图库", systemImage: "photo.stack") }.tag(Tab.gallery)
+            galleryTab
+                .tabItem { Label("图库", systemImage: "photo.stack") }.tag(Tab.gallery)
 
             CompatibleNavigation { CanvasHistoryView(showsPageHeader: true) }
                 .tabItem { Label("我的壁纸", systemImage: "photo.stack") }.tag(Tab.history)
@@ -105,6 +96,25 @@ struct CanvasHomeView: View {
         .tint(CanvasTheme.accent)
         .task { if !guideSeen { guide = true } }
         .sheet(isPresented: $guide, onDismiss: { guideSeen = true }) { CanvasGuideView() }
+    }
+
+    @ViewBuilder
+    private var galleryTab: some View {
+        let page = CompatibleNavigation {
+            WallpaperGalleryView(use: { pick in
+                galleryImport = GalleryImport(data: pick.data, source: pick.source, assetID: pick.assetID)
+                tab = .wallpaper
+            }, useCarPhotos: { photos in
+                guard let first = photos.first else { return }
+                galleryImport = GalleryImport(data: first.data, source: "car_wallpapers", carPhotos: photos)
+                tab = .wallpaper
+            }, source: $gallerySource, focusSeriesGroupID: $gallerySeriesGroupID, showsGalleryHeader: true)
+        }
+        if #available(iOS 16, *) {
+            page.toolbarBackground(.hidden, for: .tabBar)
+        } else {
+            page
+        }
     }
 }
 
