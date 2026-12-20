@@ -114,13 +114,19 @@ struct ComposeWallpaperView: View {
 
     private var carBindingButton: some View {
         Button { showingCarBinding = true } label: {
-            Image(systemName: "qrcode.viewfinder")
+            let icon = Image(systemName: "qrcode.viewfinder")
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(CanvasTheme.accent)
                 .frame(width: 32, height: 32)
-                .background(Color(uiColor: .tertiarySystemFill), in: Circle())
-                .frame(width: 44, height: 44, alignment: showsAlignedHeader ? .top : .center)
-                .contentShape(Rectangle())
+            Group {
+                if showsAlignedHeader {
+                    icon.compatibleHeaderGlass(interactive: true)
+                } else {
+                    icon.background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                }
+            }
+            .frame(width: 44, height: 44, alignment: showsAlignedHeader ? .top : .center)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("扫码绑定车机")
@@ -134,6 +140,7 @@ struct ComposeWallpaperView: View {
             Spacer(minLength: 0)
             carBindingButton
         }
+        .padding(.top, 8)
         .padding(.bottom, 18)
         .padding(.horizontal, 20)
         .frame(maxWidth: 680)
