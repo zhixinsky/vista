@@ -1491,12 +1491,19 @@ struct CanvasSettingsView: View {
     @State private var guide = false
     @State private var logoTaps = 0
     @State private var lastLogoTap = Date.distantPast
+    @State private var showingCarActions = false
+    @State private var pendingCarAction: CarAction?
     @State private var showingCarBinding = false
     @State private var confirmingUnlink = false
     @State private var unlinking = false
     @State private var carProblem: String?
     @State private var carScreen: CarWallpaperScreen?
     @State private var displayedCar: UUID?
+
+    private enum CarAction {
+        case replace, unlink
+    }
+
     var body: some View {
         List {
             Section {
@@ -1521,28 +1528,26 @@ struct CanvasSettingsView: View {
             Section("车机") {
                 if let car = UUID(uuidString: wallpaperCar) {
                     let screen = displayedCar == car ? carScreen : ServiceClient.cachedCarWallpaperScreen(car: car)
-                    Menu {
-                        Button { showingCarBinding = true } label: {
-                            Label("更换车机", systemImage: "arrow.triangle.2.circlepath")
-                        }
-                        Button(role: .destructive) { confirmingUnlink = true } label: {
-                            Label("解绑车机", systemImage: "link.badge.minus")
-                        }
-                    } label: {
+                    Button { showingCarActions = true } label: {
                         HStack(spacing: 8) {
                             Label("当前车机", systemImage: "car")
+                            CarWallpaperPresenceLabel(car: car, showsCapsule: true)
                             Spacer(minLength: 0)
                             Text(screen?.description ?? "尺寸待识别")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
-                            CarWallpaperPresenceLabel(car: car)
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
                         }
                         .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .disabled(unlinking)
+                    .popover(isPresented: $showingCarActions) {
+                        if #available(iOS 16.4, *) {
+                            carActions.presentationCompactAdaptation(.popover)
+                        } else {
+                            carActions.compatibleDetents([.medium])
+                        }
+                    }
                     if unlinking {
                         ProgressView("正在解绑…")
                     }
@@ -1584,6 +1589,41 @@ struct CanvasSettingsView: View {
             } message: {
                 Text(carProblem ?? "")
             }
+    }
+
+    private var carActions: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                pendingCarAction = .replace
+                showingCarActions = false
+            } label: {
+                Label("更换车机", systemImage: "arrow.triangle.2.circlepath")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            Divider()
+            Button(role: .destructive) {
+                pendingCarAction = .unlink
+                showingCarActions = false
+            } label: {
+                Label("解绑车机", systemImage: "xmark.circle")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .foregroundStyle(.red)
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(idealWidth: 220)
+        .onDisappear {
+            guard let action = pendingCarAction else { return }
+            pendingCarAction = nil
+            switch action {
+            case .replace: showingCarBinding = true
+            case .unlink: confirmingUnlink = true
+            }
+        }
     }
 
     private func unlinkCar() async {

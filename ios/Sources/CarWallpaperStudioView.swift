@@ -592,9 +592,6 @@ struct CarWallpaperBindingSheet: View {
                     }
                 } else {
                     CarWallpaperCompatibilityNotice()
-                    if replacing {
-                        Text("新车绑定成功后，旧车会解除绑定。").foregroundStyle(.secondary)
-                    }
                     CarWallpaperBindingFields(bind: bind)
                 }
                 if let car = UUID(uuidString: carID) {
@@ -602,7 +599,7 @@ struct CarWallpaperBindingSheet: View {
                         Text(screen?.description ?? "车机尚未上报屏幕尺寸")
                             .foregroundStyle(.secondary)
                         Spacer()
-                        CarWallpaperPresenceLabel(car: car)
+                        CarWallpaperPresenceLabel(car: car, showsCapsule: true)
                     }
                 }
                 if busy { ProgressView("正在绑定…") }
@@ -639,14 +636,25 @@ struct CarWallpaperBindingSheet: View {
 
 struct CarWallpaperPresenceLabel: View {
     let car: UUID
+    var showsCapsule = false
     @Environment(\.scenePhase) private var phase
     @State private var online: Bool?
 
     var body: some View {
         let title = online.map { $0 ? "在线" : "离线" } ?? "状态未知"
-        Label(title, systemImage: "circle.fill")
+        let color = online == true ? Color.green : Color.secondary
+        Group {
+            if showsCapsule {
+                Text(title)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(color.opacity(0.12), in: Capsule())
+            } else {
+                Label(title, systemImage: "circle.fill")
+            }
+        }
             .font(.caption.weight(.medium))
-            .foregroundStyle(online == true ? Color.green : Color.secondary)
+            .foregroundStyle(color)
             .fixedSize()
             .task(id: phase == .active ? car : nil) {
                 online = nil
@@ -890,6 +898,17 @@ struct CarWallpaperApplyProgress: View {
 
     private var content: some View {
         VStack(spacing: 13) {
+            HStack(spacing: 8) {
+                if let car {
+                    CarWallpaperPresenceLabel(car: car, showsCapsule: true)
+                }
+                Spacer(minLength: 0)
+                if made || problem != nil {
+                    doneButton
+                }
+            }
+            .frame(minHeight: 44)
+
             if (!made || sending) && problem == nil && !submitted {
                 ProgressView().controlSize(.large).tint(CanvasTheme.accent)
                     .accessibilityHidden(true)
@@ -904,15 +923,29 @@ struct CarWallpaperApplyProgress: View {
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let car { CarWallpaperPresenceLabel(car: car) }
-            if made || problem != nil {
-                Button("完成", action: dismiss)
-                    .buttonStyle(.borderedProminent)
-                    .tint(CanvasTheme.accent)
-            }
         }
         .multilineTextAlignment(.center)
-        .padding(24)
+        .padding(.horizontal, 24)
+        .padding(.top, 12)
+        .padding(.bottom, 24)
         .frame(idealWidth: 250, maxWidth: 300)
+    }
+
+    @ViewBuilder
+    private var doneButton: some View {
+        let button = Button(action: dismiss) {
+            Text("完成")
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            button.buttonStyle(.glass(.clear))
+        } else {
+            button.buttonStyle(.borderless)
+        }
+        #else
+        button.buttonStyle(.borderless)
+        #endif
     }
 }
