@@ -90,7 +90,7 @@ struct CanvasHomeView: View {
             CompatibleNavigation { CanvasHistoryView(showsPageHeader: true, isVisible: tab == .history) }
                 .tabItem { Label("我的壁纸", systemImage: "photo.stack") }.tag(Tab.history)
 
-            CompatibleNavigation { CanvasSettingsView() }
+            CompatibleNavigation { CanvasSettingsView(isVisible: tab == .settings) }
                 .tabItem { Label("设置", systemImage: "gearshape") }.tag(Tab.settings)
         }
         .tint(CanvasTheme.accent)
@@ -1443,10 +1443,18 @@ struct CanvasGuideView: View {
 }
 
 struct CanvasSettingsView: View {
+    var isVisible = true
     @EnvironmentObject var model: WorkshopModel
+    @AppStorage("CarWallpaperBoundCar") private var wallpaperCar = ""
     @State private var guide = false
     @State private var logoTaps = 0
     @State private var lastLogoTap = Date.distantPast
+    @State private var showingCarBinding = false
+    @State private var confirmingUnlink = false
+    @State private var unlinking = false
+    @State private var carProblem: String?
+    @State private var carScreen: CarWallpaperScreen?
+    @State private var displayedCar: UUID?
     var body: some View {
         List {
             Section {
@@ -1468,6 +1476,27 @@ struct CanvasSettingsView: View {
                 NavigationLink { BackupsView() } label: { Label("备份与恢复", systemImage: "arrow.uturn.backward") }
                 NavigationLink { HelpView() } label: { Label("检查与诊断", systemImage: "stethoscope") }
             }
+            Section("车机") {
+                if let car = UUID(uuidString: wallpaperCar) {
+                    let screen = displayedCar == car ? carScreen : ServiceClient.cachedCarWallpaperScreen(car: car)
+                    HStack {
+                        Label("当前车机", systemImage: "car")
+                        Spacer()
+                        Text(screen?.description ?? "已绑定 · 尺寸待识别")
+                            .foregroundStyle(.secondary)
+                    }
+                    Button("更换车机") { showingCarBinding = true }.disabled(unlinking)
+                    if unlinking {
+                        ProgressView("正在解绑…")
+                    } else {
+                        Button("解绑车机", role: .destructive) { confirmingUnlink = true }
+                    }
+                } else {
+                    Label("未绑定车机", systemImage: "car")
+                        .foregroundStyle(.secondary)
+                    Button("绑定车机") { showingCarBinding = true }
+                }
+            }
             Section("关于") {
                 NavigationLink { AppUpdateView() } label: { Label("检查 App 更新", systemImage: "arrow.down.circle") }
                 NavigationLink { SupportAuthorView() } label: { Label("支持 CarVista", systemImage: "cup.and.saucer") }
@@ -1478,6 +1507,40 @@ struct CanvasSettingsView: View {
             }
         }.canvasPageHeader("设置") { EmptyView() }
             .sheet(isPresented: $guide) { CanvasGuideView() }
+            .sheet(isPresented: $showingCarBinding) { CarWallpaperBindingSheet() }
+            .task(id: isVisible ? wallpaperCar : nil) {
+                guard isVisible, let car = UUID(uuidString: wallpaperCar) else { return }
+                displayedCar = car
+                carScreen = ServiceClient.cachedCarWallpaperScreen(car: car)
+                do {
+                    let screen = try await ServiceClient.shared.carWallpaperScreen(car: car)
+                    if !Task.isCancelled, UUID(uuidString: wallpaperCar) == car { carScreen = screen }
+                } catch {
+                    // Keep the last detected screen when the server cannot be reached.
+                }
+            }
+            .confirmationDialog("解绑当前车机？", isPresented: $confirmingUnlink, titleVisibility: .visible) {
+                Button("解绑车机", role: .destructive) { Task { await unlinkCar() } }
+            } message: {
+                Text("解绑后旧车将停止接收同步。已制作的壁纸、已替换的壁纸和原车备份会保留。")
+            }
+            .alert("解绑车机", isPresented: Binding(get: { carProblem != nil }, set: { if !$0 { carProblem = nil } })) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(carProblem ?? "")
+            }
+    }
+
+    private func unlinkCar() async {
+        guard !unlinking, let car = UUID(uuidString: wallpaperCar) else { return }
+        unlinking = true
+        defer { unlinking = false }
+        do {
+            try await ServiceClient.shared.unlinkWallpaperCar(car)
+            if UUID(uuidString: wallpaperCar) == car { wallpaperCar = "" }
+        } catch {
+            carProblem = error.localizedDescription
+        }
     }
 
     private func registerLogoTap() {

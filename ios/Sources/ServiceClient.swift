@@ -246,8 +246,20 @@ actor ServiceClient {
                           userInfo: [NSLocalizedDescriptionKey: "请输入车机显示的 8 位绑定码。"])
         }
         struct Car: Decodable { let id: String }
-        let data = try await wallpaperSyncRequest("bind/\(code)", method: "POST")
+        let data = try await wallpaperSyncRequest("binding/\(code)", method: "POST")
         return try JSONDecoder().decode(Car.self, from: data).id
+    }
+
+    func currentWallpaperCar(previous: UUID?) async throws -> String? {
+        struct Current: Decodable { let id: String? }
+        let body = try JSONEncoder().encode(["car": previous?.uuidString.lowercased()])
+        let data = try await wallpaperSyncRequest("binding/current", method: "POST", body: body, contentType: "application/json")
+        return try JSONDecoder().decode(Current.self, from: data).id
+    }
+
+    func unlinkWallpaperCar(_ car: UUID) async throws {
+        _ = try await wallpaperSyncRequest("binding/\(car.uuidString.lowercased())", method: "DELETE")
+        UserDefaults.standard.removeObject(forKey: Self.carWallpaperScreenKey(car))
     }
 
     struct CarWallpaperHistoryPage: Decodable {
@@ -338,7 +350,7 @@ actor ServiceClient {
     private func wallpaperSyncRequest(_ url: URL, method: String, body: Data? = nil,
                                       contentType: String? = nil) async throws -> Data {
         guard let token = await ensureToken() else { throw URLError(.userAuthenticationRequired) }
-        var request = URLRequest(url: url, timeoutInterval: body == nil ? 20 : 120)
+        var request = URLRequest(url: url, timeoutInterval: contentType?.hasPrefix("multipart/form-data") == true ? 120 : 20)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }

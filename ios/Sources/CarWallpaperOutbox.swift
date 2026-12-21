@@ -108,11 +108,6 @@ final class CarWallpaperOutbox: ObservableObject {
         guard let work = works.first(where: { $0.id == id }), !deleted.contains(id),
               let workID = UUID(uuidString: id), busy.insert(id).inserted else { return false }
         defer { busy.remove(id) }
-        if let submittedTo = work.submittedTo, submittedTo != car {
-            if try await check(work, car: submittedTo) { return true }
-            if let car, works.contains(where: { $0.id == id }) { return try await check(work, car: car) }
-            return false
-        }
         guard let car else { return false }
         if work.submittedTo != nil { return try await check(work, car: car) }
 
@@ -146,7 +141,7 @@ final class CarWallpaperOutbox: ObservableObject {
             guard state == "saved" else { return false }
             if work.received != true { try markSubmitted(work, car: car, received: true) }
             return true
-        } catch let error as NSError where error.domain == "CarVistaCarWallpaper" && error.code == 404 && car == work.submittedTo {
+        } catch let error as NSError where error.domain == "CarVistaCarWallpaper" && error.code == 404 {
             try removeLocal(work)
             return false
         }

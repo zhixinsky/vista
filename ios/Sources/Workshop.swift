@@ -32,6 +32,16 @@ struct CarVistaApp: App {
                 ))
                 .environmentObject(model)
                 .task { CatalogLibrary.removeLegacyLists() }
+                .task(id: scenePhase) {
+                    guard scenePhase == .active else { return }
+                    let previous = wallpaperCar
+                    do {
+                        let current = try await ServiceClient.shared.currentWallpaperCar(previous: UUID(uuidString: previous))
+                        if !Task.isCancelled, wallpaperCar == previous { wallpaperCar = current ?? "" }
+                    } catch {
+                        // Retain the last known binding while offline.
+                    }
+                }
                 .task(id: scenePhase == .active ? wallpaperCar : nil) {
                     guard scenePhase == .active else { return }
                     repeat {

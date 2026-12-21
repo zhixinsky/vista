@@ -577,6 +577,7 @@ private struct CarWallpaperCompatibilityNotice: View {
 struct CarWallpaperBindingSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("CarWallpaperBoundCar") private var carID = ""
+    @State private var replacing = UUID(uuidString: UserDefaults.standard.string(forKey: "CarWallpaperBoundCar") ?? "") != nil
     @State private var bindingComplete = false
     @State private var screen: CarWallpaperScreen?
     @State private var busy = false
@@ -591,8 +592,8 @@ struct CarWallpaperBindingSheet: View {
                     }
                 } else {
                     CarWallpaperCompatibilityNotice()
-                    if UUID(uuidString: carID) != nil {
-                        Text("当前已绑定车机，扫描新二维码可重新绑定。").foregroundStyle(.secondary)
+                    if replacing {
+                        Text("新车绑定成功后，旧车会解除绑定。").foregroundStyle(.secondary)
                     }
                     CarWallpaperBindingFields(bind: bind)
                 }
@@ -604,7 +605,7 @@ struct CarWallpaperBindingSheet: View {
                 if let problem { Text(problem).foregroundStyle(.secondary) }
             }
             .disabled(busy)
-            .navigationTitle("绑定车机").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(replacing ? "更换车机" : "绑定车机").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { dismiss() }.disabled(busy) }
             .interactiveDismissDisabled(busy)
             .task(id: carID) {
