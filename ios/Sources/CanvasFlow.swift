@@ -412,7 +412,7 @@ struct CanvasHistoryView: View {
                                    height: local?.height ?? remote?.images.first?.height,
                                    synced: synced, localPreview: local?.preview, localDarkPreview: local?.darkPreview,
                                    previewRevision: carPreviewRevision, animate: isVisible && scenePhase == .active)
-                .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
+                .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: id == ids.last ? 18 : 5, trailing: 12))
                 .listRowSeparator(.hidden)
                 .swipeActions(allowsFullSwipe: false) {
                     Button("删除", role: .destructive) { carWorkToDelete = id }
@@ -426,13 +426,6 @@ struct CanvasHistoryView: View {
         }
         if let offset = carNextOffset {
             Button("加载更多") { Task { await loadCarHistory(offset: offset) } }.disabled(carHistoryLoading)
-        }
-        if !ids.isEmpty {
-            Color.clear.frame(height: 18)
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .accessibilityHidden(true)
         }
     }
 
@@ -504,11 +497,12 @@ struct CanvasHistoryView: View {
             ), presenting: carActionError) { _ in
                 Button("好", role: .cancel) {}
             } message: { Text($0) }
-            .confirmationDialog("删除这张车机壁纸？", isPresented: Binding(
+            .alert("删除这张车机壁纸？", isPresented: Binding(
                 get: { carWorkToDelete != nil },
                 set: { if !$0 { carWorkToDelete = nil } }
-            ), titleVisibility: .visible, presenting: carWorkToDelete) { id in
+            ), presenting: carWorkToDelete) { id in
                 Button("删除", role: .destructive) { deleteCarWork(id) }
+                Button("取消", role: .cancel) {}
             } message: { _ in
                 Text("删除后，服务器将停止向车机下发此成品。")
             }
@@ -566,8 +560,12 @@ struct CanvasHistoryView: View {
             .confirmationDialog("清空所有本地壁纸记录？已应用的车机壁纸和恢复备份会保留。", isPresented: $clear, titleVisibility: .visible) {
                 Button("全部清空", role: .destructive) { model.deleteHistory(model.history) }
             }
-            .confirmationDialog("删除这条本地记录？", isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }), titleVisibility: .visible) {
-                Button("删除记录", role: .destructive) { if let remove { model.deleteHistory(remove.entries) }; remove = nil }
+            .alert("删除这条本地记录？", isPresented: Binding(
+                get: { remove != nil },
+                set: { if !$0 { remove = nil } }
+            ), presenting: remove) { collection in
+                Button("删除记录", role: .destructive) { model.deleteHistory(collection.entries) }
+                Button("取消", role: .cancel) {}
             }
             .sheet(item: $shareTarget) { collection in
                 CompatibleNavigation {

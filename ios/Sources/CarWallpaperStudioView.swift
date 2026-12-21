@@ -637,6 +637,7 @@ struct CarWallpaperBindingSheet: View {
 struct CarWallpaperPresenceLabel: View {
     let car: UUID
     var showsCapsule = false
+    var capsuleFont: Font = .caption
     @Environment(\.scenePhase) private var phase
     @State private var online: Bool?
 
@@ -653,7 +654,7 @@ struct CarWallpaperPresenceLabel: View {
                 Label(title, systemImage: "circle.fill")
             }
         }
-            .font(.caption.weight(.medium))
+            .font(showsCapsule ? capsuleFont.weight(.semibold) : .caption.weight(.medium))
             .foregroundStyle(color)
             .fixedSize()
             .task(id: phase == .active ? car : nil) {
@@ -818,6 +819,7 @@ struct CarWallpaperApplyProgress: View {
     let workID: UUID
     let dismiss: () -> Void
     @AppStorage("CarWallpaperBoundCar") private var carID = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var outbox = CarWallpaperOutbox.shared
     @State private var started = false
     @State private var made = false
@@ -828,6 +830,9 @@ struct CarWallpaperApplyProgress: View {
     private var car: UUID? { UUID(uuidString: carID) }
     private var submitted: Bool {
         outbox.works.first { $0.id == workID.uuidString.lowercased() }?.submittedTo != nil
+    }
+    private var isWorking: Bool {
+        (!made || sending) && problem == nil && !submitted
     }
 
     private var title: String {
@@ -900,44 +905,68 @@ struct CarWallpaperApplyProgress: View {
         VStack(spacing: 13) {
             HStack(spacing: 8) {
                 if let car {
-                    CarWallpaperPresenceLabel(car: car, showsCapsule: true)
+                    CarWallpaperPresenceLabel(car: car, showsCapsule: true, capsuleFont: .subheadline)
                 }
                 Spacer(minLength: 0)
                 if made || problem != nil {
                     doneButton
                 }
             }
-            .frame(minHeight: 44)
+            .frame(minHeight: 36)
 
-            if (!made || sending) && problem == nil && !submitted {
-                ProgressView().controlSize(.large).tint(CanvasTheme.accent)
+            VStack(spacing: 10) {
+                Image(systemName: statusIcon)
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(problem == nil && sendProblem == nil ? CanvasTheme.accent : Color.orange)
+                    .frame(width: 48, height: 48)
+                    .background(.primary.opacity(0.06), in: Circle())
                     .accessibilityHidden(true)
-            } else {
-                Image(systemName: problem == nil ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                    .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(problem == nil ? CanvasTheme.accent : Color.orange)
-                    .accessibilityHidden(true)
-            }
-            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-            if let detail {
-                Text(detail).font(.subheadline).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                if isWorking { activityTrack }
+                if let detail {
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 24)
         .padding(.top, 12)
         .padding(.bottom, 24)
-        .frame(idealWidth: 250, maxWidth: 300)
+        .frame(idealWidth: 280, maxWidth: 320)
+    }
+
+    private var statusIcon: String {
+        if problem != nil || sendProblem != nil { return "exclamationmark.circle" }
+        if !made { return "photo" }
+        if isWorking { return "arrow.up.circle" }
+        return "checkmark"
+    }
+
+    private var activityTrack: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let segment = width * 0.34
+            TimelineView(.animation(paused: reduceMotion)) { context in
+                let cycle = CGFloat(context.date.timeIntervalSinceReferenceDate
+                    .truncatingRemainder(dividingBy: 1.5) / 1.5)
+                Capsule()
+                    .fill(CanvasTheme.accent)
+                    .frame(width: segment)
+                    .offset(x: reduceMotion ? (width - segment) / 2 : (width + segment) * cycle - segment)
+            }
+        }
+        .frame(width: 100, height: 4)
+        .background(.primary.opacity(0.08), in: Capsule())
+        .clipShape(Capsule())
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
     private var doneButton: some View {
-        let button = Button(action: dismiss) {
-            Text("完成")
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
+        let button = Button("完成", action: dismiss)
+            .font(.subheadline.weight(.semibold))
+            .controlSize(.small)
         #if compiler(>=6.2)
         if #available(iOS 26, *) {
             button.buttonStyle(.glass(.clear))
