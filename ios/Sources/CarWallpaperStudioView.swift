@@ -939,14 +939,9 @@ struct CarWallpaperApplyProgress: View {
             }
         }
         .background {
-            ZStack {
-                if online != true {
-                    Rectangle().fill(.ultraThinMaterial)
-                }
-                Color.black.opacity(0.15)
-            }
-            .ignoresSafeArea()
-            .accessibilityHidden(true)
+            Color.black.opacity(0.15)
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
         }
     }
 
@@ -1021,19 +1016,24 @@ struct CarWallpaperApplyProgress: View {
                 presence = status.map { (car, $0) }
             }
         } else {
-            Text("车机未绑定")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(.secondary.opacity(0.12), in: Capsule())
+            HStack(spacing: 5) {
+                Circle().fill(Color.secondary).frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
+                Text("车机未绑定").lineLimit(1)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(.secondary.opacity(0.12), in: Capsule())
+            .fixedSize()
         }
     }
 
     private var connectionResult: some View {
         let unbound = car == nil
         return VStack(spacing: 10) {
-            Image(systemName: "car.front")
+            Image(systemName: "car")
                 .font(.system(size: 29, weight: .semibold))
                 .foregroundStyle(.orange)
                 .frame(width: 66, height: 66)
