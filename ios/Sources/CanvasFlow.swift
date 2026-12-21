@@ -168,8 +168,13 @@ private struct CarWallpaperJobRow: View {
 
     @State private var preview: UIImage?
 
+    /// 别克壁纸是 6008×934，凯迪是 8960×1320；按任务图片的实际尺寸判断，别写死。
+    private var brand: String {
+        job.images.first?.width == 6008 ? "别克原厂主题" : "凯迪原厂主题"
+    }
+
     private var detail: String {
-        var parts = ["凯迪原厂主题", job.images.count == 2 ? "浅色＋深色" : "单图"]
+        var parts = [brand, job.images.count == 2 ? "浅色＋深色" : "单图"]
         if let package = job.package {
             parts.append("\(package.entries) 个文件")
             parts.append(ByteCountFormatter.string(fromByteCount: Int64(package.bytes), countStyle: .file))
@@ -184,7 +189,7 @@ private struct CarWallpaperJobRow: View {
         case "failed": return ("制作失败", "exclamationmark.triangle")
         default:
             if job.delivered_at != nil { return ("车机已安装", "checkmark.circle") }
-            if job.car != nil { return ("已推送到车机", "car") }
+            if job.car != nil { return ("等待车机取包", "car") }
             return ("服务端成品", "shippingbox")
         }
     }
