@@ -1108,25 +1108,21 @@ struct ApplyWallpaperView: View {
             .sheet(item: $confirmation, onDismiss: applyConfirmedReplacement) { replacement in
                 CompatibleNavigation {
                     List {
-                        if showsEachAppearance {
+                        Section(replacement.createsCache ? "将写入「\(replacement.name)」" : "将替换「\(replacement.name)」") {
                             ForEach(replacement.targets) { target in
-                                if let entry = entries.first(where: { $0.mode == target.mode }),
-                                   let image = UIImage(contentsOfFile: entry.preview.path) {
-                                    Section("新\(target.mode)壁纸") { ApplyImagePreview(image: image, height: 150) }
+                                let entry = entries.first(where: { $0.mode == target.mode })
+                                    ?? (showsEachAppearance ? nil : entries.first)
+                                HStack(alignment: .top, spacing: 10) {
+                                    sidePreview("新\(target.mode)壁纸") {
+                                        ApplyImagePreview(image: entry.flatMap {
+                                            UIImage(contentsOfFile: $0.preview.path)
+                                        }, height: 120)
+                                    }
+                                    sidePreview("旧\(target.mode)壁纸") {
+                                        ApplyTargetPreview(target: target, height: 120)
+                                    }
                                 }
                             }
-                        } else {
-                            let mode = replacement.targets.first?.mode
-                            if let entry = entries.first(where: { $0.mode == mode }) ?? entries.first,
-                               let image = UIImage(contentsOfFile: entry.preview.path) {
-                                Section("新壁纸") { ApplyImagePreview(image: image, height: 150) }
-                            }
-                        }
-                        Section(replacement.createsCache ? "将写入「\(replacement.name)」" : "将替换「\(replacement.name)」") {
-                            if let target = replacement.targets.first(where: \.editable) {
-                                ApplyTargetPreview(target: target, height: 150)
-                            }
-                            Text(replacement.targets.map(\.mode).joined(separator: "、"))
                             Text(replacement.createsCache ? "尚未存在的深色或浅色缓存会按对应文件名新建。已有文件会先备份再替换。" : "应用前会自动备份原壁纸。")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
@@ -1162,6 +1158,18 @@ struct ApplyWallpaperView: View {
 
     private func choose(_ targets: [WallpaperTarget], name: String) {
         confirmation = Replacement(name: name, targets: targets)
+    }
+
+    /// 确认页里新旧两张壁纸并排，各占一半宽度。
+    @ViewBuilder
+    private func sidePreview<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 4) {
+            content()
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func writableTarget(_ mode: String, in family: TargetFamily) -> WallpaperTarget? {
