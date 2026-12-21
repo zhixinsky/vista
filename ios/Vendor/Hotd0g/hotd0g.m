@@ -137,25 +137,36 @@ NSDictionary<NSString *, id> *hd_signing(void) {
                                        range:NSMakeRange(0, profile.length)].location != NSNotFound;
     }
 
-    NSString *bundleID = [NSBundle mainBundle].bundleIdentifier ?: @"";
+    NSCharacterSet *blank = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    NSString *bundleID = [([NSBundle mainBundle].bundleIdentifier ?: @"")
+        stringByTrimmingCharactersInSet:blank];
+    appID = [appID stringByTrimmingCharactersInSet:blank];
+    team = [team stringByTrimmingCharactersInSet:blank];
     // An App ID is TEAM.bundle-id, and the system derives a running app's identity
     // the same way. Handing the whole App ID to a signer's bundle-id field installs
     // the app as TEAM.TEAM.bundle-id while the entitlement still reads TEAM.bundle-id:
-    // the raw strings look paired, the derived identities do not. Compare the
-    // derived identity, and call the doubled prefix out instead of accepting it.
+    // the raw strings look paired, the derived identities do not.
+    //
+    // The prefix itself is not part of this verdict. It comes from the provisioning
+    // profile while `team` comes from the signature, and a re-sign tool may pair a
+    // profile and a certificate from different accounts — the two then disagree on
+    // builds that connect and write fine. Compare the identifier part only, report
+    // the prefix divergence separately, and flag the doubled prefix that really does
+    // break the derived identity.
+    NSString *identifierPart = @"";
+    NSRange firstDot = [appID rangeOfString:@"."];
+    if (firstDot.location != NSNotFound) {
+        identifierPart = [appID substringFromIndex:NSMaxRange(firstDot)];
+    }
     NSString *teamPrefix = team.length ? [team stringByAppendingString:@"."] : @"";
     BOOL bundleRepeatsTeam = teamPrefix.length > 0 && bundleID.length > teamPrefix.length
         && [bundleID hasPrefix:teamPrefix];
     BOOL matches = NO;
-    if (appID.length > 0 && bundleID.length > 0 && !bundleRepeatsTeam) {
-        if (teamPrefix.length > 0) {
-            matches = [appID isEqualToString:[teamPrefix stringByAppendingString:bundleID]];
-        } else {
-            // No team in the entitlement: fall back to the looser pairing.
-            matches = [appID isEqualToString:bundleID]
-                || [appID hasSuffix:[@"." stringByAppendingString:bundleID]];
-        }
+    if (identifierPart.length > 0 && bundleID.length > 0 && !bundleRepeatsTeam) {
+        matches = [identifierPart isEqualToString:bundleID];
     }
+    BOOL prefixDiffersTeam = team.length > 0 && appID.length > 0
+        && ![appID hasPrefix:teamPrefix];
 
     info[@"bundleIdentifier"] = bundleID;
     info[@"applicationIdentifier"] = appID;
@@ -165,8 +176,9 @@ NSDictionary<NSString *, id> *hd_signing(void) {
     info[@"profileHasSiri"] = @(profileHasSiri);
     info[@"matchesBundle"] = @(matches);
     info[@"bundleRepeatsTeam"] = @(bundleRepeatsTeam);
+    info[@"prefixDiffersTeam"] = @(prefixDiffersTeam);
     info[@"summary"] = [NSString stringWithFormat:
-        @"bundle=%@ appid=%@ team=%@ siri=%@ profile=%@ siriInProfile=%@ 团队前缀重复=%@ 匹配=%@",
+        @"bundle=%@ appid=%@ team=%@ siri=%@ profile=%@ siriInProfile=%@ 团队前缀重复=%@ 前缀与团队一致=%@ 匹配=%@",
         bundleID.length ? bundleID : @"-",
         appID.length ? appID : @"-",
         team.length ? team : @"-",
@@ -174,6 +186,7 @@ NSDictionary<NSString *, id> *hd_signing(void) {
         profile.length ? @"yes" : @"no",
         profileHasSiri ? @"yes" : @"no",
         bundleRepeatsTeam ? @"yes" : @"no",
+        prefixDiffersTeam ? @"no" : @"yes",
         matches ? @"yes" : @"no"];
     return info;
 }

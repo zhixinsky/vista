@@ -67,10 +67,13 @@ NSDictionary<NSString *, id> *hd_reachability(void);
 ///
 /// Diagnostic only — but the one thing worth reading here is `matchesBundle`: a
 /// re-signed build whose bundle id does not belong to its App ID is the first
-/// suspect when a system service refuses the connection.
+/// suspect when a system service refuses the connection. Only the identifier part
+/// of the App ID is compared; `prefixDiffersTeam` reports the separate case of an
+/// App ID prefix that disagrees with the signature's team, which is a pairing
+/// smell rather than a refusal.
 /// Keys: `bundleIdentifier`, `applicationIdentifier`, `teamIdentifier`,
 /// `siriEntitlement`, `profilePresent`, `profileHasSiri`, `matchesBundle`,
-/// `summary`.
+/// `bundleRepeatsTeam`, `prefixDiffersTeam`, `summary`.
 NSDictionary<NSString *, id> *hd_signing(void);
 
 /// 指定系统主版本通过 Hotd0g 越权访问目标路径时是否需要 FileProvider 载体。

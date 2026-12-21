@@ -277,9 +277,12 @@ BOOL wq_worse_query_supported(void);
 NSDictionary<NSString *, id> *wq_hotd0g_probe(NSString *path, BOOL force);
 // How this build was signed, as the bridge reads it. The decisive key is
 // matchesBundle: a re-signed build whose application-identifier points at a
-// different App ID is refused by the service before any bookmark is sent.
+// different App ID is refused by the service before any bookmark is sent. It only
+// compares the identifier part; prefixDiffersTeam reports an App ID prefix that
+// disagrees with the signature's team as a separate note.
 // Keys: bundleIdentifier, applicationIdentifier, teamIdentifier,
-// siriEntitlement, profilePresent, profileHasSiri, matchesBundle, summary.
+// siriEntitlement, profilePresent, profileHasSiri, matchesBundle,
+// bundleRepeatsTeam, prefixDiffersTeam, summary.
 NSDictionary<NSString *, id> *wq_hotd0g_signing(void);
 // Why the last Hotd0g grant was refused, as "stage：message" — the stage names
 // the step that failed (carrier, forge, resolve, consume), which is what

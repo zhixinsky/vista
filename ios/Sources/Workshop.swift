@@ -343,7 +343,12 @@ final class WorkshopModel: ObservableObject {
         let bundle = signing["bundleIdentifier"] as? String ?? "-"
         let appID = signing["applicationIdentifier"] as? String ?? ""
         if (signing["matchesBundle"] as? NSNumber)?.boolValue == true {
-            return "bundle=\(bundle) · appid=\(appID) · 匹配"
+            // 匹配只比对了 App ID 的点后部分：前缀来自描述文件、Team 来自签名，重签工具
+            // 混用两者时这里会不一致，但连接与写入都不受影响，所以只作说明不作风险。
+            let team = signing["teamIdentifier"] as? String ?? ""
+            let note = (signing["prefixDiffersTeam"] as? NSNumber)?.boolValue == true
+                ? "（App ID 前缀与证书 Team \(team) 不同，Hotd0g 不依赖该前缀）" : ""
+            return "bundle=\(bundle) · appid=\(appID) · 匹配\(note)"
         }
         // A wildcard App ID or a stale entitlement still installs, so the badge
         // alone would look like a coin flip; name the value that makes it connect.
