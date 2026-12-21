@@ -369,14 +369,13 @@ struct SeriesGalleryView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: 8) {
             seriesBar
-            Divider()
             if let selected {
                 if selected.isDefault == true || (selected.author == nil && ["默认", "默认系列"].contains(selected.title)) {
                     DefaultSeriesContents(group: selected, use: use).id(selected.id)
                 } else {
-                    VStack(spacing: 0) {
+                    VStack(spacing: 8) {
                         authorLine(selected)
                         ServerWallpaperGalleryView(category: selected.catalogCategory, seriesGrid: true,
                                                    hidesGeneratedTitles: selected.isUserSeries, use: use)
@@ -398,19 +397,11 @@ struct SeriesGalleryView: View {
         .onCompatibleChange(of: focusGroupID) { _, _ in applyFocus() }
     }
 
-    // The caption matches the shared gallery's note line; the name carries the
-    // emphasis so the author is what the eye lands on.
     @ViewBuilder
     private func authorLine(_ group: SeriesGroup) -> some View {
         let name = group.author?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !name.isEmpty {
-            (Text("该系列图片由 作者：").foregroundColor(.secondary)
-             + Text(name).fontWeight(.semibold).foregroundColor(.primary)
-             + Text(" 上传").foregroundColor(.secondary))
-                .font(.caption)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
+            GallerySeriesNote(text: "该系列图片由 作者：\(name) 上传")
         }
     }
 
@@ -443,16 +434,40 @@ struct SeriesGalleryView: View {
 struct GalleryCategoryPill: View {
     let title: String
     let selected: Bool
+    var compact = true
+
+    @ViewBuilder
+    var body: some View {
+        if compact {
+            Text(title)
+                .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                .foregroundStyle(selected ? CanvasTheme.accent : Color(uiColor: .secondaryLabel))
+                .lineLimit(1)
+                .padding(.horizontal, 11)
+                .frame(minHeight: 28)
+                .background(selected ? CanvasTheme.accent.opacity(0.12) : Color(uiColor: .tertiarySystemFill),
+                            in: Capsule())
+        } else {
+            Text(title).font(.subheadline.weight(.medium))
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 34)
+                .foregroundStyle(selected ? Color.white : .primary)
+                .background(selected ? CanvasTheme.accent : Color(uiColor: .tertiarySystemFill),
+                            in: Capsule())
+        }
+    }
+}
+
+struct GallerySeriesNote: View {
+    let text: String
 
     var body: some View {
-        Text(title)
-            .font(.system(size: 13, weight: selected ? .semibold : .medium))
-            .foregroundStyle(selected ? CanvasTheme.accent : Color(uiColor: .secondaryLabel))
-            .lineLimit(1)
-            .padding(.horizontal, 11)
-            .frame(minHeight: 28)
-            .background(selected ? CanvasTheme.accent.opacity(0.12) : Color(uiColor: .tertiarySystemFill),
-                        in: Capsule())
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
     }
 }
 
@@ -464,30 +479,20 @@ struct GallerySeriesBar: View {
     var compactCategories = false
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack {
             ScrollViewReader { reader in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: compactCategories ? 8 : 6) {
                         ForEach(groups) { group in
                             let isSelected = selectedID == group.id
                             Button { select(group.id) } label: {
-                                if compactCategories {
-                                    GalleryCategoryPill(title: group.title, selected: isSelected)
-                                } else {
-                                    Text(group.title)
-                                        .font(.caption.weight(isSelected ? .semibold : .medium))
-                                        .foregroundStyle(isSelected ? Color.white : Color.primary)
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 12)
-                                        .frame(minHeight: 32)
-                                        .background(isSelected ? Color.accentColor : Color(uiColor: .tertiarySystemFill), in: Capsule())
-                                }
+                                GalleryCategoryPill(title: group.title, selected: isSelected, compact: compactCategories)
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                             .id(group.id)
                         }
-                    }.padding(.leading, compactCategories ? 16 : 12)
+                    }
                 }
                 .onCompatibleChange(of: selectedID) { _, id in
                     if let id { reader.scrollTo(id, anchor: .center) }
@@ -498,10 +503,10 @@ struct GallerySeriesBar: View {
             }
             if let upload {
                 GalleryUploadButton(action: upload)
-                    .padding(.trailing, 8)
                     .accessibilityIdentifier("gallery.series.upload")
             }
         }
+        .padding(.horizontal, compactCategories ? 16 : nil)
     }
 }
 

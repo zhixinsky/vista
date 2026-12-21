@@ -131,17 +131,7 @@ struct CarWallpaperGalleryPicker: View {
                             ForEach(sectionLinks) { item in
                                 let selected = item.id == selectedContentID
                                 Button { selectedSectionID = item.id } label: {
-                                    if compactCategories {
-                                        GalleryCategoryPill(title: item.title, selected: selected)
-                                    } else {
-                                        Text(item.title).font(.subheadline.weight(.medium))
-                                            .lineLimit(1)
-                                            .padding(.horizontal, 12)
-                                            .frame(minHeight: 34)
-                                            .foregroundStyle(selected ? Color.white : .primary)
-                                            .background(selected ? CanvasTheme.accent : Color(uiColor: .tertiarySystemFill),
-                                                        in: Capsule())
-                                    }
+                                    GalleryCategoryPill(title: item.title, selected: selected, compact: compactCategories)
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityAddTraits(selected ? .isSelected : [])
@@ -267,11 +257,7 @@ struct CarWallpaperGalleryPicker: View {
         ScrollView {
             if let pairs = catalog[section.id] {
                 if let note = compatibilityNote(for: pairs) {
-                    Text(note)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
+                    GallerySeriesNote(text: note)
                 }
                 if pairs.isEmpty {
                     Text("暂无此车型的浅深壁纸")
@@ -372,8 +358,7 @@ struct CarWallpaperGalleryPicker: View {
         VStack(spacing: 8) {
             if let group = legacyGroup {
                 if let author = group.author, !author.isEmpty {
-                    Text("作者：\(author)").font(.footnote).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
+                    GallerySeriesNote(text: "作者：\(author)")
                 }
                 let category = GalleryCategory(id: group.id, title: group.title, kind: "catalog", hidden: group.hidden)
                 ServerWallpaperGalleryView(category: category, seriesGrid: true, pageSize: carWallpaperPageSize,

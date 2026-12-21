@@ -32,6 +32,7 @@ enum BuickWallpaperPairs {
 struct BuickWallpaperGalleryView: View {
     @EnvironmentObject private var model: WorkshopModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var compactCategories = false
     let use: ([GalleryPick]) -> Void
 
     @State private var groups: [SeriesGroup] = GalleryCategory.savedSeriesGroups(GalleryCategory.buick.id)
@@ -56,9 +57,8 @@ struct BuickWallpaperGalleryView: View {
                 seriesBar
             }
             ScrollView {
+                GallerySeriesNote(text: "每组壁纸包含浅色与深色两个版本，点击后两张一起导入。")
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("每组壁纸包含浅色与深色两个版本，点击后两张一起导入。")
-                        .font(.caption).foregroundStyle(.secondary)
                     if let problem {
                         Text(problem).font(.footnote).foregroundStyle(.secondary)
                     }
@@ -75,7 +75,8 @@ struct BuickWallpaperGalleryView: View {
                     }
                 }
                 .frame(maxWidth: 720)
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
                 .frame(maxWidth: .infinity)
             }
             .refreshable {
@@ -98,24 +99,25 @@ struct BuickWallpaperGalleryView: View {
     private var seriesBar: some View {
         ScrollViewReader { reader in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: compactCategories ? 8 : 6) {
                     ForEach(visibleGroups) { group in
                         Button { selectedID = group.id } label: {
-                            GalleryCategoryPill(title: group.title, selected: categoryID == group.id)
+                            GalleryCategoryPill(title: group.title, selected: categoryID == group.id,
+                                                compact: compactCategories)
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(categoryID == group.id ? .isSelected : [])
                         .id(group.id)
                     }
                 }
-                .padding(.horizontal, 16)
             }
             .onAppear { reader.scrollTo(categoryID, anchor: .center) }
             .onCompatibleChange(of: categoryID) { _, id in
                 withAnimation { reader.scrollTo(id, anchor: .center) }
             }
         }
-        .padding(.vertical, 8)
+        .frame(minHeight: 44)
+        .padding(.horizontal, compactCategories ? 16 : nil)
     }
 
     private func pairButton(_ pair: BuickWallpaperPairs.Pair) -> some View {
