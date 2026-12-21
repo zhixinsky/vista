@@ -299,11 +299,24 @@ struct CarWallpaperGalleryPicker: View {
                 .padding(.vertical, 8)
                 .disabled(download != nil)
                 if visiblePairCount < pairs.count {
-                    Button("加载更多") {
+                    Button {
                         visiblePairCount = min(visiblePairCount + carWallpaperPageSize, pairs.count)
+                    } label: {
+                        let lineColor = Color.secondary.opacity(0.35)
+                        HStack(spacing: 12) {
+                            LinearGradient(colors: [.clear, lineColor], startPoint: .leading, endPoint: .trailing)
+                                .frame(height: 1)
+                            Text("上滑加载更多壁纸")
+                                .font(.footnote.weight(.semibold))
+                                .fixedSize(horizontal: true, vertical: false)
+                            LinearGradient(colors: [lineColor, .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(height: 1)
+                        }
+                        .foregroundStyle(CanvasTheme.accent)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.bordered)
-                    .frame(maxWidth: .infinity)
+                    .buttonStyle(.plain)
                     .padding(.horizontal)
                     .padding(.bottom, 8)
                 }
