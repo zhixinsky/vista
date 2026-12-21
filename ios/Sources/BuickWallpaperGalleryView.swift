@@ -55,8 +55,6 @@ struct BuickWallpaperGalleryView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Label("别克大联屏用户请自行裁剪尺寸", systemImage: "crop")
-                        .font(.subheadline).foregroundStyle(.secondary)
                     Text("每组壁纸包含浅色与深色两个版本，点击后两张一起导入。")
                         .font(.caption).foregroundStyle(.secondary)
                     if let problem {
