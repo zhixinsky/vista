@@ -457,6 +457,11 @@ struct CanvasHistoryView: View {
                     Button("删除") { carWorkToDelete = id }
                         .tint(.red)
                         .disabled(carOutbox.busy.contains(id) || carPushTargets[id] != nil)
+                    if UUID(uuidString: wallpaperCar) != nil && syncState == .pending {
+                        Button("同步") { Task { await pushCarWork(id, remote: remote) } }
+                            .tint(CanvasTheme.accent)
+                            .disabled(carOutbox.busy.contains(id) || carPushTargets[id] != nil)
+                    }
                 }
         }
         if let offset = carNextOffset {
