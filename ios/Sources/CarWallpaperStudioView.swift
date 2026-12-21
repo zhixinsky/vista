@@ -829,7 +829,7 @@ enum CarWallpaperPushSize {
 
 @MainActor
 final class CarWallpaperApplication: ObservableObject {
-    enum Phase: Equatable {
+    enum Phase: Hashable {
         case preparing
         case uploading
         case success(received: Bool)
