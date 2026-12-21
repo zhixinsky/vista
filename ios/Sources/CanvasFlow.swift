@@ -254,7 +254,6 @@ struct CanvasHistoryView: View {
     @State private var historyKind: WallpaperHistoryKind = .carPlay
     @ObservedObject private var carOutbox = CarWallpaperOutbox.shared
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("CarWallpaperBoundCar") private var wallpaperCar = ""
     @State private var carActionError: String?
     @State private var carWorkToDelete: String?
     @State private var carPreviewRevision = 0
@@ -373,7 +372,11 @@ struct CanvasHistoryView: View {
                 }.padding(.vertical, 5)
             }
             .buttonStyle(.plain)
-            .swipeActions { Button("删除", role: .destructive) { remove = collection }.disabled(model.busy) }
+            .swipeActions {
+                Button("删除") { remove = collection }
+                    .tint(.red)
+                    .disabled(model.busy)
+            }
         }
     }
 
@@ -415,38 +418,13 @@ struct CanvasHistoryView: View {
                 .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: id == ids.last ? 18 : 5, trailing: 12))
                 .listRowSeparator(.hidden)
                 .swipeActions(allowsFullSwipe: false) {
-                    Button("删除", role: .destructive) { carWorkToDelete = id }
+                    Button("删除") { carWorkToDelete = id }
+                        .tint(.red)
                         .disabled(carOutbox.busy.contains(id))
-                    if !synced {
-                        Button("同步") { Task { await syncCarWork(id) } }
-                            .tint(CanvasTheme.accent)
-                            .disabled(carOutbox.busy.contains(id))
-                    }
                 }
         }
         if let offset = carNextOffset {
             Button("加载更多") { Task { await loadCarHistory(offset: offset) } }.disabled(carHistoryLoading)
-        }
-    }
-
-    private func syncCarWork(_ id: String) async {
-        guard let car = UUID(uuidString: wallpaperCar), let work = UUID(uuidString: id) else {
-            carActionError = "请先在设置中绑定车机，绑定后会自动同步。"
-            return
-        }
-        do {
-            let synced: Bool
-            if carOutbox.works.contains(where: { $0.id == id }) {
-                synced = try await carOutbox.sync(id, car: car)
-            } else {
-                synced = try await ServiceClient.shared.carWallpaperStatus(car: car, work: work) == "saved"
-            }
-            await loadCarHistory()
-            if !synced && !carOutbox.deleted.contains(id) {
-                carActionError = "成品等待车机接收。请让车机联网并打开 CarVista。"
-            }
-        } catch {
-            carActionError = error.localizedDescription
         }
     }
 
