@@ -4,11 +4,6 @@ import PhotosUI
 import Photos
 
 struct ComposeWallpaperView: View {
-    private struct CarApplication: Identifiable {
-        let id = UUID()
-        let photos: [MakerPhoto]
-    }
-
     private struct CarPlayOutput {
         let photos: [MakerPhoto]
         let entries: [SavedWallpaper]
@@ -36,7 +31,9 @@ struct ComposeWallpaperView: View {
     @State private var cropOrientation = CropOrientationSession()
     @State private var applying = false
     @State private var carPlayOutput: CarPlayOutput?
-    @State private var carApplication: CarApplication?
+    @StateObject private var carApplication = CarWallpaperApplication()
+    @State private var showingCarApplication = false
+    @State private var notifyCarApplicationResult = false
     @State private var carSizeWarning: String?
     @AppStorage("CarWallpaperBoundCar") private var boundWallpaperCar = ""
     @State private var showingCarBinding = false
@@ -436,14 +433,22 @@ struct ComposeWallpaperView: View {
                     }
                 }
             }
-            .accessibilityHidden(carApplication != nil)
+            .accessibilityHidden(showingCarApplication)
             .overlay {
-                if let application = carApplication {
-                    CarWallpaperApplyProgress(photos: application.photos, workID: application.id) {
-                        carApplication = nil
+                if showingCarApplication, let phase = carApplication.phase {
+                    CarWallpaperApplyProgress(phase: phase) {
+                        notifyCarApplicationResult = phase.isWorking
+                        showingCarApplication = false
                     }
-                    .id(application.id)
                 }
+            }
+            .alert(carApplication.phase?.title ?? "应用壁纸", isPresented: Binding(
+                get: { notifyCarApplicationResult && carApplication.phase?.isWorking == false },
+                set: { if !$0 { notifyCarApplicationResult = false } }
+            )) {
+                Button("好", role: .cancel) { notifyCarApplicationResult = false }
+            } message: {
+                Text(carApplication.phase?.detail ?? "")
             }
             .sheet(isPresented: $showingCarBinding) { CarWallpaperBindingSheet() }
             .sheet(item: $secondPhotoTarget) { target in
@@ -489,6 +494,11 @@ struct ComposeWallpaperView: View {
         }
     }
     private func prepareCarApplication() {
+        if carApplication.phase?.isWorking == true {
+            notifyCarApplicationResult = false
+            showingCarApplication = true
+            return
+        }
         let selected = carPhotos
         guard !selected.isEmpty else { return }
         do {
@@ -497,7 +507,9 @@ struct ComposeWallpaperView: View {
                let screen = ServiceClient.cachedCarWallpaperScreen(car: car) {
                 try CarWallpaperPushSize.require(size, on: screen)
             }
-            carApplication = CarApplication(photos: selected)
+            notifyCarApplicationResult = false
+            carApplication.start(photos: selected)
+            showingCarApplication = true
         } catch {
             carSizeWarning = error.localizedDescription
         }

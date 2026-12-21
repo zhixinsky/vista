@@ -504,7 +504,7 @@ struct CanvasHistoryView: View {
                 Button("删除", role: .destructive) { deleteCarWork(id) }
                 Button("取消", role: .cancel) {}
             } message: { _ in
-                Text("删除后，服务器将停止向车机下发此成品。")
+                Text("支持同步删除的车机会移除「已制作」中的对应成品。已应用的壁纸和恢复备份会保留。")
             }
             .compatibleDestination(isPresented: Binding(
                 get: { detailTarget != nil },
@@ -1552,7 +1552,9 @@ struct CanvasSettingsView: View {
                 } else {
                     Label("未绑定车机", systemImage: "car")
                         .foregroundStyle(.secondary)
-                    Button("绑定车机") { showingCarBinding = true }
+                    Button { showingCarBinding = true } label: {
+                        Label("绑定车机", systemImage: "link")
+                    }
                 }
             }
             Section("关于") {

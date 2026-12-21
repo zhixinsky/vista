@@ -637,25 +637,38 @@ struct CarWallpaperBindingSheet: View {
 struct CarWallpaperPresenceLabel: View {
     let car: UUID
     var showsCapsule = false
-    var capsuleFont: Font = .caption
+    var showsConnectionTitle = false
     @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var colorScheme
     @State private var online: Bool?
 
     var body: some View {
-        let title = online.map { $0 ? "在线" : "离线" } ?? "状态未知"
+        let title = online.map {
+            if showsConnectionTitle { return $0 ? "车机已连接" : "车机离线" }
+            return $0 ? "在线" : "离线"
+        } ?? "状态未知"
         let color = online == true ? Color.green : Color.secondary
+        let textColor = showsConnectionTitle && online == true && colorScheme == .light
+            ? Color(red: 0.04, green: 0.40, blue: 0.25)
+            : color
         Group {
             if showsCapsule {
-                Text(title)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(color.opacity(0.12), in: Capsule())
+                HStack(spacing: 5) {
+                    if showsConnectionTitle {
+                        Circle().fill(color).frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
+                    }
+                    Text(title)
+                }
+                .padding(.horizontal, showsConnectionTitle ? 9 : 7)
+                .padding(.vertical, showsConnectionTitle ? 4 : 2)
+                .background(color.opacity(0.12), in: Capsule())
             } else {
                 Label(title, systemImage: "circle.fill")
             }
         }
-            .font(showsCapsule ? capsuleFont.weight(.semibold) : .caption.weight(.medium))
-            .foregroundStyle(color)
+            .font(.caption.weight(showsCapsule ? .semibold : .medium))
+            .foregroundStyle(textColor)
             .fixedSize()
             .task(id: phase == .active ? car : nil) {
                 online = nil
@@ -814,167 +827,328 @@ enum CarWallpaperPushSize {
     }
 }
 
+@MainActor
+final class CarWallpaperApplication: ObservableObject {
+    enum Phase: Equatable {
+        case preparing
+        case uploading
+        case success(received: Bool)
+        case saved(bound: Bool)
+        case failed(title: String, detail: String)
+
+        var isWorking: Bool {
+            self == .preparing || self == .uploading
+        }
+
+        var title: String {
+            switch self {
+            case .preparing: return "正在制作壁纸文件"
+            case .uploading: return "正在推送到车机"
+            case .success: return "壁纸应用成功"
+            case .saved(let bound): return bound ? "车机壁纸已保存" : "车机未绑定"
+            case .failed(let title, _): return title
+            }
+        }
+
+        var detail: String {
+            switch self {
+            case .preparing: return "正在处理壁纸数据，请稍候…"
+            case .uploading: return "壁纸文件已生成，正在发送至车机…"
+            case .success(let received):
+                return received ? "壁纸已成功推送到车机。" : "壁纸已成功提交，车机将自动同步。"
+            case .saved(let bound):
+                return bound ? "成品已保存，条件满足后会自动同步。" : "壁纸已制作完成，请在「我的壁纸」中查看。"
+            case .failed(_, let detail): return detail
+            }
+        }
+    }
+
+    @Published private(set) var phase: Phase?
+
+    func start(photos: [MakerPhoto]) {
+        guard phase?.isWorking != true else { return }
+        let id = UUID()
+        let outbox = CarWallpaperOutbox.shared
+        phase = .preparing
+        // Keep the task alive when the progress overlay is dismissed.
+        Task {
+            do {
+                try await outbox.prepare(id, photos: photos)
+            } catch {
+                phase = .failed(title: "制作失败", detail: error.localizedDescription)
+                return
+            }
+            guard let car = UUID(uuidString: UserDefaults.standard.string(forKey: "CarWallpaperBoundCar") ?? "") else {
+                phase = .saved(bound: false)
+                return
+            }
+            phase = .uploading
+            let workID = id.uuidString.lowercased()
+            do {
+                let received = try await outbox.sync(workID, car: car)
+                if outbox.works.first(where: { $0.id == workID })?.submittedTo != nil {
+                    phase = .success(received: received)
+                } else {
+                    phase = .saved(bound: true)
+                }
+            } catch let error as CarWallpaperPushSize.Invalid {
+                phase = .failed(title: "推送失败", detail: error.localizedDescription)
+            } catch {
+                phase = .failed(title: "推送失败", detail: "成品已保存，暂时无法推送，稍后会自动重试。")
+            }
+        }
+    }
+}
+
 struct CarWallpaperApplyProgress: View {
-    let photos: [MakerPhoto]
-    let workID: UUID
+    let phase: CarWallpaperApplication.Phase
     let dismiss: () -> Void
     @AppStorage("CarWallpaperBoundCar") private var carID = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var outbox = CarWallpaperOutbox.shared
-    @State private var started = false
-    @State private var made = false
-    @State private var sending = false
-    @State private var problem: String?
-    @State private var sendProblem: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var car: UUID? { UUID(uuidString: carID) }
-    private var submitted: Bool {
-        outbox.works.first { $0.id == workID.uuidString.lowercased() }?.submittedTo != nil
-    }
-    private var isWorking: Bool {
-        (!made || sending) && problem == nil && !submitted
-    }
-
-    private var title: String {
-        if problem != nil { return "制作失败" }
-        if !made { return "正在制作车机壁纸…" }
-        if submitted { return "已推送到车机" }
-        if sending { return "正在推送到车机…" }
-        if car == nil { return "车机未绑定" }
-        return "车机壁纸已保存"
-    }
-
-    private var detail: String? {
-        if let problem { return problem }
-        guard made else { return nil }
-        if submitted { return "请到车机 CarVista 的「我的壁纸」查看，成品会自动同步。" }
-        if let sendProblem { return sendProblem }
-        if car == nil { return "壁纸已制作完成，请在「我的壁纸」中查看。" }
-        return sending ? nil : "成品已保存，条件满足后会自动同步。"
-    }
+    private let accent = Color(red: 0.04, green: 0.60, blue: 0.58)
+    private let success = Color(red: 0.10, green: 0.68, blue: 0.38)
+    private let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.22)
+        GeometryReader { geometry in
+            ScrollView {
+                card
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+            }
+        }
+        .background {
+            Rectangle().fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(0.15))
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
-            card
-                .padding(24)
-                .accessibilityAddTraits(.isModal)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task {
-            guard !started else { return }
-            started = true
-            do {
-                try await outbox.prepare(workID, photos: photos)
-                made = true
-                guard let car else { return }
-                sending = true
-                Task { @MainActor in
-                    defer { sending = false }
-                    do {
-                        try await outbox.sync(workID.uuidString.lowercased(), car: car)
-                    } catch let error as CarWallpaperPushSize.Invalid {
-                        sendProblem = error.localizedDescription
-                    } catch {
-                        sendProblem = "成品已保存，暂时无法推送，稍后会自动重试。"
-                    }
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            header
+            Group {
+                if phase.isWorking {
+                    workingContent
+                } else {
+                    resultContent
                 }
-            } catch {
-                problem = error.localizedDescription
             }
+            .transition(.opacity.combined(with: .scale(scale: 0.98)))
         }
+        .padding(18)
+        .frame(maxWidth: 420)
+        .background {
+            shape.fill(.regularMaterial)
+                .overlay {
+                    shape.fill(LinearGradient(
+                        colors: [accent.opacity(0.08), Color.indigo.opacity(0.045), Color.clear],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    ))
+                }
+        }
+        .overlay { shape.strokeBorder(.white.opacity(0.23), lineWidth: 1) }
+        .shadow(color: .black.opacity(0.16), radius: 18, x: 0, y: 8)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: phase)
+        .accessibilityAddTraits(.isModal)
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 8) {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 5) {
+                    headerTitle
+                    connection
+                }
+            } else {
+                HStack(spacing: 9) {
+                    headerTitle
+                    connection
+                }
+                .frame(minHeight: 44)
+            }
+            Spacer(minLength: 0)
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .frame(width: 32, height: 32)
+                    .background(.thinMaterial, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭")
+        }
+    }
+
+    private var headerTitle: some View {
+        Text("应用壁纸").font(.headline.weight(.bold)).accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder
-    private var card: some View {
-        let shape = RoundedRectangle(cornerRadius: 26)
-        #if compiler(>=6.2)
-        if #available(iOS 26, *) {
-            content.glassEffect(.regular, in: shape)
+    private var connection: some View {
+        if let car = UUID(uuidString: carID) {
+            CarWallpaperPresenceLabel(car: car, showsCapsule: true, showsConnectionTitle: true)
         } else {
-            content.background(.regularMaterial, in: shape)
+            Text("车机未绑定")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(.secondary.opacity(0.12), in: Capsule())
         }
-        #else
-        content.background(.regularMaterial, in: shape)
-        #endif
     }
 
-    private var content: some View {
-        VStack(spacing: 13) {
-            HStack(spacing: 8) {
-                if let car {
-                    CarWallpaperPresenceLabel(car: car, showsCapsule: true, capsuleFont: .subheadline)
-                }
-                Spacer(minLength: 0)
-                if made || problem != nil {
-                    doneButton
-                }
-            }
-            .frame(minHeight: 36)
-
-            VStack(spacing: 10) {
-                Image(systemName: statusIcon)
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(problem == nil && sendProblem == nil ? CanvasTheme.accent : Color.orange)
-                    .frame(width: 48, height: 48)
-                    .background(.primary.opacity(0.06), in: Circle())
+    private var workingContent: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 13) {
+                Image(systemName: phase == .preparing ? "doc.text" : "icloud.and.arrow.up")
+                    .font(.system(size: 26, weight: .medium))
+                    .foregroundStyle(accent)
+                    .frame(width: 58, height: 58)
+                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 17))
                     .accessibilityHidden(true)
-                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-                if isWorking { activityTrack }
-                if let detail {
-                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(phase.title).font(.headline.weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(phase.detail).font(.subheadline).foregroundStyle(.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .id(phase)
+                .transition(.opacity)
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                let preparing = phase == .preparing
+                step(title: "制作壁纸文件", state: preparing ? .active : .completed)
+                    .overlay(alignment: .topLeading) {
+                        GeometryReader { geometry in
+                            Path { path in
+                                path.move(to: CGPoint(x: 11, y: 27))
+                                path.addLine(to: CGPoint(x: 11, y: geometry.size.height + 8))
+                            }
+                            .stroke(preparing ? Color.secondary.opacity(0.34) : accent.opacity(0.48),
+                                    style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [2, 4]))
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                step(title: "推送到车机", state: preparing ? .waiting : .active)
+            }
+            .padding(.top, 2)
+        }
+        .padding(.bottom, 4)
+    }
+
+    private enum StepState {
+        case active, waiting, completed
+
+        var label: String {
+            switch self {
+            case .active: return "进行中"
+            case .waiting: return "等待中"
+            case .completed: return "已完成"
+            }
+        }
+
+        var detail: String {
+            switch self {
+            case .active: return "正在执行…"
+            case .waiting: return "等待上一步完成"
+            case .completed: return "已完成"
+            }
+        }
+    }
+
+    private func step(title: String, state: StepState) -> some View {
+        let color = state == .active ? accent : state == .completed ? success : .secondary
+        return HStack(alignment: .top, spacing: 10) {
+            Group {
+                switch state {
+                case .active:
+                    TimelineView(.animation(paused: reduceMotion)) { context in
+                        let seconds = context.date.timeIntervalSinceReferenceDate
+                        Circle().trim(from: 0.04, to: 0.89)
+                            .stroke(accent, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, dash: [9, 4]))
+                            .padding(1.5)
+                            .rotationEffect(.degrees(reduceMotion ? 0 : seconds.truncatingRemainder(dividingBy: 1) * 360))
+                    }
+                case .waiting:
+                    Circle().strokeBorder(.secondary.opacity(0.34), lineWidth: 2)
+                case .completed:
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(success, in: Circle())
                 }
             }
+            .frame(width: 22, height: 22)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(state.detail).font(.caption).foregroundStyle(.secondary)
+                if typeSize.isAccessibilitySize { stepBadge(state, color: color) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if !typeSize.isAccessibilitySize { stepBadge(state, color: color).padding(.top, 2) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func stepBadge(_ state: StepState, color: Color) -> some View {
+        Text(state.label)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(state == .waiting ? Color.secondary : Color.primary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(color.opacity(0.16), in: Capsule())
+            .fixedSize()
+            .accessibilityHidden(state == .completed)
+    }
+
+    private var resultContent: some View {
+        let result: (icon: String, color: Color)
+        switch phase {
+        case .success: result = ("checkmark", success)
+        case .failed: result = ("exclamationmark", .orange)
+        default: result = ("tray", accent)
+        }
+        return VStack(spacing: 8) {
+            Image(systemName: result.icon)
+                .font(.system(size: 25, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 52, height: 52)
+                .background(
+                    LinearGradient(colors: [result.color.opacity(0.76), result.color],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: Circle()
+                )
+                .shadow(color: result.color.opacity(0.23), radius: 8, y: 3)
+                .accessibilityHidden(true)
+
+            Text(phase.title).font(.title3.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 2)
+            Text(phase.detail).font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(action: dismiss) {
+                Text("完成")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .padding(.vertical, 2)
+                    .background(accent, in: RoundedRectangle(cornerRadius: 18))
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 9)
         }
         .multilineTextAlignment(.center)
-        .padding(.horizontal, 24)
-        .padding(.top, 12)
-        .padding(.bottom, 24)
-        .frame(idealWidth: 280, maxWidth: 320)
-    }
-
-    private var statusIcon: String {
-        if problem != nil || sendProblem != nil { return "exclamationmark.circle" }
-        if !made { return "photo" }
-        if isWorking { return "arrow.up.circle" }
-        return "checkmark"
-    }
-
-    private var activityTrack: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            let segment = width * 0.34
-            TimelineView(.animation(paused: reduceMotion)) { context in
-                let cycle = CGFloat(context.date.timeIntervalSinceReferenceDate
-                    .truncatingRemainder(dividingBy: 1.5) / 1.5)
-                Capsule()
-                    .fill(CanvasTheme.accent)
-                    .frame(width: segment)
-                    .offset(x: reduceMotion ? (width - segment) / 2 : (width + segment) * cycle - segment)
-            }
-        }
-        .frame(width: 100, height: 4)
-        .background(.primary.opacity(0.08), in: Capsule())
-        .clipShape(Capsule())
-        .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private var doneButton: some View {
-        let button = Button("完成", action: dismiss)
-            .font(.subheadline.weight(.semibold))
-            .controlSize(.small)
-        #if compiler(>=6.2)
-        if #available(iOS 26, *) {
-            button.buttonStyle(.glass(.clear))
-        } else {
-            button.buttonStyle(.borderless)
-        }
-        #else
-        button.buttonStyle(.borderless)
-        #endif
     }
 }
