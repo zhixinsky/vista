@@ -188,8 +188,9 @@ private struct CarWallpaperJobRow: View {
         case "building": return ("服务器正在制作", "gearshape.2")
         case "failed": return ("制作失败", "exclamationmark.triangle")
         default:
-            if job.delivered_at != nil { return ("车机已安装", "checkmark.circle") }
-            if job.car != nil { return ("等待车机取包", "car") }
+            // 车机只负责取回成品，用户还要在车机「已制作」里点一下才算应用完。
+            if job.delivered_at != nil { return ("车机已应用", "checkmark.circle") }
+            if job.car != nil { return ("等待车机应用", "car") }
             return ("服务端成品", "shippingbox")
         }
     }
