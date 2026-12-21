@@ -339,9 +339,12 @@ struct CanvasHistoryView: View {
             Button { showingUploadedSeries = true } label: {
                 Label("管理上传壁纸", systemImage: "rectangle.stack")
             }
+            .listRowSeparator(.hidden, edges: .bottom)
             Picker("壁纸类型", selection: $historyKind) {
                 ForEach(WallpaperHistoryKind.allCases) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
+            }
+            .pickerStyle(.segmented)
+            .listRowSeparator(.hidden, edges: historyKind == .carPlay ? .all : .top)
             if let importResult { Text(importResult).font(.footnote).foregroundStyle(.secondary) }
             if codeLoading { ProgressView("正在查询分享码…") }
             if historyKind == .carPlay {
@@ -369,11 +372,13 @@ struct CanvasHistoryView: View {
 
     @ViewBuilder
     private var carPlayHistory: some View {
-        if model.collections.isEmpty {
+        let collections = model.collections
+        if collections.isEmpty {
             CompatibleEmptyState("还没有保存的 CarPlay 壁纸", systemImage: "photo.stack",
                                  description: Text("到「壁纸」选择图片，保存后就会出现在这里。"))
+                .listRowSeparator(.hidden, edges: .top)
         }
-        ForEach(model.collections) { collection in
+        ForEach(collections) { collection in
             let shared = collection.entries.contains { sharedIDs.contains($0.id.uuidString) } || hasActiveCode(collection.id)
             Button { detailTarget = collection } label: {
                 HStack(alignment: .top, spacing: 12) {
@@ -400,6 +405,7 @@ struct CanvasHistoryView: View {
                 }.padding(.vertical, 5)
             }
             .buttonStyle(.plain)
+            .listRowSeparator(collection.id == collections.first?.id ? .hidden : .automatic, edges: .top)
             .swipeActions {
                 Button("删除") { remove = collection }
                     .tint(.red)
@@ -464,8 +470,30 @@ struct CanvasHistoryView: View {
                     }
                 }
         }
-        if let offset = carNextOffset {
-            Button("加载更多") { Task { await loadCarHistory(offset: offset) } }.disabled(carHistoryLoading)
+        if let offset = carNextOffset, carHistoryError == nil {
+            Button {
+                Task { await loadCarHistory(offset: offset) }
+            } label: {
+                let lineColor = Color.secondary.opacity(0.35)
+                HStack(spacing: 12) {
+                    LinearGradient(colors: [.clear, lineColor], startPoint: .leading, endPoint: .trailing)
+                        .frame(height: 1)
+                    Text("上滑加载更多壁纸")
+                        .font(.footnote.weight(.semibold))
+                        .fixedSize(horizontal: true, vertical: false)
+                    LinearGradient(colors: [lineColor, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(height: 1)
+                }
+                .foregroundStyle(CanvasTheme.accent)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(carHistoryLoading)
+            .listRowSeparator(.hidden)
+            .onAppear {
+                Task { await loadCarHistory(offset: offset) }
+            }
         }
     }
 
@@ -516,7 +544,7 @@ struct CanvasHistoryView: View {
     }
 
     private func loadCarHistory(offset: Int = 0) async {
-        guard !carHistoryLoading else { return }
+        guard !carHistoryLoading, offset == 0 || offset == carNextOffset else { return }
         carHistoryLoading = true
         let previouslyReceived = Set(carOutbox.works.filter { $0.received == true }.map(\.id))
         defer { carHistoryLoading = false }
