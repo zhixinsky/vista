@@ -113,6 +113,7 @@ struct BuickWallpaperGalleryView: View {
                 withAnimation { reader.scrollTo(id, anchor: .center) }
             }
         }
+        .padding(.vertical, 8)
     }
 
     private func pairButton(_ pair: BuickWallpaperPairs.Pair) -> some View {
