@@ -1034,6 +1034,9 @@ struct ApplyWallpaperView: View {
         let targets: [WallpaperTarget]
 
         var createsCache: Bool { targets.contains(where: \.creatable) }
+
+        /// 确认页每多一行新旧对照就多一张横图，弹窗按行数定高，避免下方留白。
+        var sheetHeight: Double { 150 + 152 * Double(max(1, targets.count)) }
     }
 
     @EnvironmentObject var model: WorkshopModel
@@ -1122,9 +1125,11 @@ struct ApplyWallpaperView: View {
                                         ApplyTargetPreview(target: target, height: 120)
                                     }
                                 }
+                                .listRowSeparator(.hidden)
                             }
                             Text(replacement.createsCache ? "尚未存在的深色或浅色缓存会按对应文件名新建。已有文件会先备份再替换。" : "应用前会自动备份原壁纸。")
                                 .font(.footnote).foregroundStyle(.secondary)
+                                .listRowSeparator(.hidden)
                         }
                     }.navigationTitle("确认替换").navigationBarTitleDisplayMode(.inline)
                         .toolbar {
@@ -1137,6 +1142,8 @@ struct ApplyWallpaperView: View {
                             }
                         }
                 }
+                .compatibleDetents([.height(replacement.sheetHeight)])
+                .compatibleDragIndicator()
             }
     }
 

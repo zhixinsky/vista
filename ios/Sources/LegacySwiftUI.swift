@@ -206,7 +206,7 @@ private struct LegacyPhotoPicker: UIViewControllerRepresentable {
 }
 
 enum CompatibleDetent: Hashable {
-    case medium, large, fraction(Double)
+    case medium, large, fraction(Double), height(Double)
 
     @available(iOS 16, *)
     var systemValue: PresentationDetent {
@@ -214,6 +214,7 @@ enum CompatibleDetent: Hashable {
         case .medium: return .medium
         case .large: return .large
         case .fraction(let value): return .fraction(value)
+        case .height(let value): return .height(value)
         }
     }
 }
