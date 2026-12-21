@@ -319,6 +319,10 @@ struct CarWallpaperGalleryPicker: View {
                     .buttonStyle(.plain)
                     .padding(.horizontal)
                     .padding(.bottom, 8)
+                    .onAppear {
+                        // 这一行滑到眼前就续一页；追加后它会被推到下方，不会连着全加载。
+                        visiblePairCount = min(visiblePairCount + carWallpaperPageSize, pairs.count)
+                    }
                 }
             } else if section.id.isEmpty {
                 Text("暂无壁纸")
