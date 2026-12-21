@@ -604,6 +604,11 @@ struct CarWallpaperBindingSheet: View {
                 }
                 if busy { ProgressView("正在绑定…") }
                 if let problem { Text(problem).foregroundStyle(.secondary) }
+                Section {
+                    Link(destination: ServiceGate.join("api/app/car-apk/download")) {
+                        Label("下载车机版 CarVista", systemImage: "arrow.down.circle")
+                    }
+                }
             }
             .disabled(busy)
             .navigationTitle(replacing ? "更换车机" : "绑定车机").navigationBarTitleDisplayMode(.inline)
