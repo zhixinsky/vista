@@ -860,7 +860,7 @@ final class CarWallpaperApplication: ObservableObject {
             case .success(let received):
                 return received ? "壁纸已成功推送到车机。" : "壁纸已成功提交，车机将自动同步。"
             case .saved(let bound):
-                return bound ? "成品已保存，条件满足后会自动同步。" : "壁纸已制作完成，请在「我的壁纸」中查看。"
+                return bound ? "成品已保存，可在「我的壁纸」查看或推送。" : "壁纸已制作完成，请在「我的壁纸」中查看。"
             case .failed(_, let detail): return detail
             }
         }
@@ -872,17 +872,19 @@ final class CarWallpaperApplication: ObservableObject {
         guard phase?.isWorking != true else { return }
         let id = UUID()
         let outbox = CarWallpaperOutbox.shared
+        let targetCar = UUID(uuidString: UserDefaults.standard.string(forKey: "CarWallpaperBoundCar") ?? "")
         phase = .preparing
         // Keep the task alive when the progress overlay is dismissed.
         Task {
             do {
-                try await outbox.prepare(id, photos: photos)
+                try await outbox.prepare(id, photos: photos, targetCar: targetCar)
             } catch {
                 phase = .failed(title: "制作失败", detail: error.localizedDescription)
                 return
             }
-            guard let car = UUID(uuidString: UserDefaults.standard.string(forKey: "CarWallpaperBoundCar") ?? "") else {
-                phase = .saved(bound: false)
+            let currentCar = UUID(uuidString: UserDefaults.standard.string(forKey: "CarWallpaperBoundCar") ?? "")
+            guard let car = targetCar, car == currentCar else {
+                phase = .saved(bound: currentCar != nil)
                 return
             }
             phase = .uploading
@@ -1052,7 +1054,7 @@ struct CarWallpaperApplyProgress: View {
             VStack(spacing: 0) {
                 connectionStep("壁纸文件已制作完成", icon: "checkmark.circle.fill", color: success)
                 Divider().padding(.leading, 38)
-                connectionStep(unbound ? "等待绑定车机并推送" : "等待连接车机并推送",
+                connectionStep(unbound ? "绑定后可在「我的壁纸」推送" : "等待连接车机并推送",
                                icon: "clock", color: .orange)
             }
             .background(.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))

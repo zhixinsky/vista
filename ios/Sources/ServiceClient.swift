@@ -272,6 +272,8 @@ actor ServiceClient {
             let created_at: Double
             let images: [Image]
             let synced: Bool
+            let sync_car: UUID?
+            let sync_state: String?
         }
         let items: [Work]
         let next_offset: Int?
@@ -337,6 +339,12 @@ actor ServiceClient {
             "cars/\(car.uuidString.lowercased())/works/\(work.uuidString.lowercased())/status", method: "GET"
         )
         return try JSONDecoder().decode(CarWallpaperSyncStatus.self, from: data).state
+    }
+
+    func pushCarWallpaperHistory(car: UUID, work: UUID) async throws {
+        _ = try await wallpaperSyncRequest(
+            "cars/\(car.uuidString.lowercased())/works/\(work.uuidString.lowercased())/push", method: "POST"
+        )
     }
 
     struct CarWallpaperDiagnostics: Decodable {

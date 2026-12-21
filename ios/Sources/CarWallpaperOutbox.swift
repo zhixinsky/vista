@@ -12,6 +12,7 @@ final class CarWallpaperOutbox: ObservableObject {
         let width: Int
         let height: Int
         let modes: [String]
+        var targetCar: UUID?
         var submittedTo: UUID?
         var received: Bool?
         var serverCreatedAt: Double?
@@ -54,7 +55,7 @@ final class CarWallpaperOutbox: ObservableObject {
         }
     }
 
-    func prepare(_ id: UUID, photos: [MakerPhoto]) async throws {
+    func prepare(_ id: UUID, photos: [MakerPhoto], targetCar: UUID?) async throws {
         let key = id.uuidString.lowercased()
         if works.contains(where: { $0.id == key }) { return }
         guard !deleted.contains(key), busy.insert(key).inserted else { throw CocoaError(.fileWriteUnknown) }
@@ -62,7 +63,8 @@ final class CarWallpaperOutbox: ObservableObject {
         let work = try await Task.detached(priority: .userInitiated) {
             let size = try CarWallpaperPushSize.require(photos)
             let modes = photos.count == 2 ? ["light", "dark"] : ["single"]
-            let work = Work(id: key, created: Date(), width: Int(size.width), height: Int(size.height), modes: modes)
+            let work = Work(id: key, created: Date(), width: Int(size.width), height: Int(size.height),
+                            modes: modes, targetCar: targetCar)
             let fm = FileManager.default
             let staging = Self.root.appendingPathComponent(".\(key)", isDirectory: true)
             if fm.fileExists(atPath: staging.path) { try fm.removeItem(at: staging) }
@@ -100,17 +102,26 @@ final class CarWallpaperOutbox: ObservableObject {
     }
 
     @discardableResult
-    func sync(_ id: String, car: UUID?) async throws -> Bool {
+    func sync(_ id: String, car: UUID?, retarget: Bool = false) async throws -> Bool {
         guard let work = works.first(where: { $0.id == id }), !deleted.contains(id),
-              let workID = UUID(uuidString: id), busy.insert(id).inserted else { return false }
+              let workID = UUID(uuidString: id), let car,
+              retarget || (work.submittedTo ?? work.targetCar) == car,
+              busy.insert(id).inserted else { return false }
         defer { busy.remove(id) }
-        guard let car else { return false }
         if work.submittedTo != nil { return try await check(work, car: car) }
 
         let screen = try await ServiceClient.shared.carWallpaperScreen(car: car)
+        if retarget && screen == nil {
+            throw CarWallpaperPushSize.Invalid(message: "请先打开车机上的 CarVista，让车机上报屏幕尺寸。")
+        }
         try CarWallpaperPushSize.require(work.size, on: screen)
         try Task.checkCancellation()
         guard UUID(uuidString: UserDefaults.standard.string(forKey: "CarWallpaperBoundCar") ?? "") == car else { return false }
+        if retarget {
+            var updated = work
+            updated.targetCar = car
+            try save(updated)
+        }
         let images = try await Task.detached {
             try work.modes.map { mode in
                 (mode, try Data(contentsOf: work.directory.appendingPathComponent("\(mode).png")))
@@ -126,6 +137,7 @@ final class CarWallpaperOutbox: ObservableObject {
             try removeLocal(work)
             throw error
         }
+        guard state != "unassigned" else { return false }
         try markSubmitted(work, car: car, received: state == "saved")
         return state == "saved"
     }
@@ -145,6 +157,7 @@ final class CarWallpaperOutbox: ObservableObject {
 
     private func markSubmitted(_ work: Work, car: UUID, received: Bool) throws {
         var updated = work
+        updated.targetCar = car
         updated.submittedTo = car
         updated.received = received
         try save(updated)

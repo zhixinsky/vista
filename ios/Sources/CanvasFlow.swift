@@ -271,6 +271,7 @@ struct CanvasHistoryView: View {
     @AppStorage("CarWallpaperBoundCar") private var wallpaperCar = ""
     @State private var carActionError: String?
     @State private var carWorkToDelete: String?
+    @State private var carPushTargets: [String: UUID] = [:]
     @State private var carPreviewRevision = 0
     @State private var carWorks: [ServiceClient.CarWallpaperHistoryPage.Work] = []
     @State private var carNextOffset: Int?
@@ -353,9 +354,10 @@ struct CanvasHistoryView: View {
             guard isVisible, historyKind == .car, scenePhase == .active else { return }
             repeat {
                 await loadCarHistory()
-                let waitingForReceipt = UUID(uuidString: wallpaperCar) != nil &&
-                    (carWorks.contains { !$0.synced && !carOutbox.deleted.contains($0.id) } ||
-                     carOutbox.works.contains { $0.received != true && $0.submittedTo != nil })
+                let car = UUID(uuidString: wallpaperCar)
+                let waitingForReceipt = car != nil &&
+                    (carWorks.contains { $0.sync_car == car && $0.sync_state == "pending" } ||
+                     carOutbox.works.contains { $0.received != true && $0.submittedTo == car })
                 let delay: UInt64 = waitingForReceipt ? 10_000_000_000 : 30_000_000_000
                 do { try await Task.sleep(nanoseconds: delay) } catch { return }
             } while !Task.isCancelled
@@ -443,10 +445,18 @@ struct CanvasHistoryView: View {
                                    previewRevision: carPreviewRevision, animate: isVisible && scenePhase == .active)
                 .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: id == ids.last ? 18 : 5, trailing: 12))
                 .listRowSeparator(.hidden)
+                .contextMenu {
+                    Button {
+                        Task { await pushCarWork(id, remote: remote) }
+                    } label: {
+                        Label("推送到当前车机", systemImage: "car")
+                    }
+                    .disabled(syncState != .pending || carOutbox.busy.contains(id))
+                }
                 .swipeActions(allowsFullSwipe: false) {
                     Button("删除") { carWorkToDelete = id }
                         .tint(.red)
-                        .disabled(carOutbox.busy.contains(id))
+                        .disabled(carOutbox.busy.contains(id) || carPushTargets[id] != nil)
                 }
         }
         if let offset = carNextOffset {
@@ -457,10 +467,38 @@ struct CanvasHistoryView: View {
     private func carSyncState(local: CarWallpaperOutbox.Work?,
                               remote: ServiceClient.CarWallpaperHistoryPage.Work?,
                               id: String) -> CarWallpaperHistorySyncState {
-        if local?.received == true || remote?.synced == true { return .synced }
-        guard UUID(uuidString: wallpaperCar) != nil else { return .pending }
-        if carOutbox.busy.contains(id) || local?.submittedTo != nil || remote != nil { return .syncing }
+        guard let car = UUID(uuidString: wallpaperCar) else { return .pending }
+        if remote?.sync_car == car {
+            if remote?.sync_state == "saved" { return .synced }
+            if remote?.sync_state == "pending" { return .syncing }
+        }
+        if carPushTargets[id] == car { return .syncing }
+        if remote?.sync_car != car || remote?.sync_state == nil {
+            if local?.submittedTo == car { return local?.received == true ? .synced : .syncing }
+        }
+        if local?.targetCar == car && carOutbox.busy.contains(id) { return .syncing }
         return .pending
+    }
+
+    private func pushCarWork(_ id: String, remote: ServiceClient.CarWallpaperHistoryPage.Work?) async {
+        guard carPushTargets[id] == nil, !carOutbox.deleted.contains(id), let work = UUID(uuidString: id) else { return }
+        guard let car = UUID(uuidString: wallpaperCar) else {
+            carActionError = "请先在「设置 → 车机」绑定车机。"
+            return
+        }
+        carPushTargets[id] = car
+        defer { carPushTargets[id] = nil }
+        do {
+            let local = carOutbox.works.first { $0.id == id }
+            if remote == nil, let local, local.submittedTo == nil {
+                try await carOutbox.sync(id, car: car, retarget: true)
+            } else {
+                try await ServiceClient.shared.pushCarWallpaperHistory(car: car, work: work)
+            }
+            await loadCarHistory()
+        } catch {
+            carActionError = error.localizedDescription
+        }
     }
 
     private func deleteCarWork(_ id: String) {
