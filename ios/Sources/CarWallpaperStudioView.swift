@@ -597,9 +597,13 @@ struct CarWallpaperBindingSheet: View {
                     }
                     CarWallpaperBindingFields(bind: bind)
                 }
-                if UUID(uuidString: carID) != nil {
-                    Text(screen?.description ?? "车机尚未上报屏幕尺寸")
-                        .foregroundStyle(.secondary)
+                if let car = UUID(uuidString: carID) {
+                    HStack {
+                        Text(screen?.description ?? "车机尚未上报屏幕尺寸")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        CarWallpaperPresenceLabel(car: car)
+                    }
                 }
                 if busy { ProgressView("正在绑定…") }
                 if let problem { Text(problem).foregroundStyle(.secondary) }
@@ -630,6 +634,30 @@ struct CarWallpaperBindingSheet: View {
                 problem = error.localizedDescription
             }
         }
+    }
+}
+
+struct CarWallpaperPresenceLabel: View {
+    let car: UUID
+    @Environment(\.scenePhase) private var phase
+    @State private var online: Bool?
+
+    var body: some View {
+        let title = online.map { $0 ? "在线" : "离线" } ?? "状态未知"
+        Label(title, systemImage: "circle.fill")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(online == true ? Color.green : Color.secondary)
+            .fixedSize()
+            .task(id: phase == .active ? car : nil) {
+                online = nil
+                guard phase == .active else { return }
+                repeat {
+                    let connection = try? await ServiceClient.shared.carWallpaperConnection(car: car)
+                    guard !Task.isCancelled else { return }
+                    online = connection?.online
+                    do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }
+                } while !Task.isCancelled
+            }
     }
 }
 
@@ -781,58 +809,110 @@ struct CarWallpaperApplyProgress: View {
     let photos: [MakerPhoto]
     let workID: UUID
     let dismiss: () -> Void
+    @AppStorage("CarWallpaperBoundCar") private var carID = ""
+    @ObservedObject private var outbox = CarWallpaperOutbox.shared
     @State private var started = false
-    @State private var finished = false
+    @State private var made = false
+    @State private var sending = false
     @State private var problem: String?
+    @State private var sendProblem: String?
+
+    private var car: UUID? { UUID(uuidString: carID) }
+    private var submitted: Bool {
+        outbox.works.first { $0.id == workID.uuidString.lowercased() }?.submittedTo != nil
+    }
+
+    private var title: String {
+        if problem != nil { return "制作失败" }
+        if !made { return "正在制作车机壁纸…" }
+        if submitted { return "已推送到车机" }
+        if sending { return "正在推送到车机…" }
+        if car == nil { return "车机未绑定" }
+        return "车机壁纸已保存"
+    }
+
+    private var detail: String? {
+        if let problem { return problem }
+        guard made else { return nil }
+        if submitted { return "请到车机 CarVista 的「我的壁纸」查看，成品会自动同步。" }
+        if let sendProblem { return sendProblem }
+        if car == nil { return "壁纸已制作完成，请在「我的壁纸」中查看。" }
+        return sending ? nil : "成品已保存，条件满足后会自动同步。"
+    }
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.36)
+            Color.black.opacity(0.22)
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
-            VStack(spacing: 14) {
-                if finished {
-                    Image(systemName: problem == nil ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                        .font(.system(size: 30, weight: .semibold))
-                        .foregroundStyle(problem == nil ? CanvasTheme.accent : Color.orange)
-                } else {
-                    ProgressView().controlSize(.large).tint(CanvasTheme.accent)
-                        .accessibilityHidden(true)
-                }
-                Text(finished ? (problem == nil ? "车机壁纸已保存" : "制作失败") : "正在制作车机壁纸…")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                if finished {
-                    Text(problem ?? "可在「我的壁纸 → 车机壁纸」查看")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("完成", action: dismiss)
-                        .buttonStyle(.borderedProminent)
-                        .tint(CanvasTheme.accent)
-                }
-            }
-            .multilineTextAlignment(.center)
-            .padding(24)
-            .frame(idealWidth: 250, maxWidth: 300)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
-            .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
-            .padding(24)
-            .accessibilityAddTraits(.isModal)
+            card
+                .padding(24)
+                .accessibilityAddTraits(.isModal)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
             guard !started else { return }
             started = true
             do {
-                let outbox = CarWallpaperOutbox.shared
                 try await outbox.prepare(workID, photos: photos)
-                finished = true
-                outbox.syncWhenPossible(workID)
+                made = true
+                guard let car else { return }
+                sending = true
+                Task { @MainActor in
+                    defer { sending = false }
+                    do {
+                        try await outbox.sync(workID.uuidString.lowercased(), car: car)
+                    } catch let error as CarWallpaperPushSize.Invalid {
+                        sendProblem = error.localizedDescription
+                    } catch {
+                        sendProblem = "成品已保存，暂时无法推送，稍后会自动重试。"
+                    }
+                }
             } catch {
                 problem = error.localizedDescription
-                finished = true
             }
         }
+    }
+
+    @ViewBuilder
+    private var card: some View {
+        let shape = RoundedRectangle(cornerRadius: 26)
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content.background(.regularMaterial, in: shape)
+        }
+        #else
+        content.background(.regularMaterial, in: shape)
+        #endif
+    }
+
+    private var content: some View {
+        VStack(spacing: 13) {
+            if (!made || sending) && problem == nil && !submitted {
+                ProgressView().controlSize(.large).tint(CanvasTheme.accent)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: problem == nil ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(problem == nil ? CanvasTheme.accent : Color.orange)
+                    .accessibilityHidden(true)
+            }
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            if let detail {
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let car { CarWallpaperPresenceLabel(car: car) }
+            if made || problem != nil {
+                Button("完成", action: dismiss)
+                    .buttonStyle(.borderedProminent)
+                    .tint(CanvasTheme.accent)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(24)
+        .frame(idealWidth: 250, maxWidth: 300)
     }
 }

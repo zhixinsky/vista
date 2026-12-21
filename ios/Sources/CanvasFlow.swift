@@ -154,8 +154,13 @@ private struct CarWallpaperHistoryRow: View {
     let height: Int?
     let synced: Bool
     let localPreview: URL?
+    let localDarkPreview: URL?
     let previewRevision: Int
+    let animate: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var image: UIImage?
+    @State private var darkImage: UIImage?
+    @State private var showingDark = false
 
     var body: some View {
         let ratio = width.flatMap { width in height.map { CGFloat(width) / CGFloat(max(1, $0)) } } ?? 6.5
@@ -163,10 +168,12 @@ private struct CarWallpaperHistoryRow: View {
             .fill(Color(uiColor: .tertiarySystemFill))
             .aspectRatio(ratio, contentMode: .fit)
             .overlay {
-                if let image {
+                if let image = showingDark ? darkImage ?? image : image {
                     GeometryReader { geometry in
                         Image(uiImage: image).resizable().scaledToFit()
                             .frame(width: geometry.size.width, height: geometry.size.height)
+                            .id(showingDark)
+                            .transition(.opacity)
                     }
                 } else {
                     Image(systemName: "car").foregroundStyle(.secondary)
@@ -179,14 +186,41 @@ private struct CarWallpaperHistoryRow: View {
             .overlay(alignment: .bottomTrailing) { badge(synced ? "已同步" : "未同步").padding(5) }
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .accessibilityElement(children: .combine)
-            .task(id: localPreview?.absoluteString ?? "\(id)-\(previewRevision)") {
-                if let localPreview {
-                    image = UIImage(contentsOfFile: localPreview.path)
-                } else if image == nil, let data = try? await ServiceClient.shared.carWallpaperHistoryPreview(work: id),
-                          !Task.isCancelled {
-                    image = UIImage(data: data)
+            .task(id: "\(localPreview?.absoluteString ?? id)-\(previewRevision)") {
+                if image == nil { image = await preview(localPreview, dark: false) }
+                if count == 2, darkImage == nil, !Task.isCancelled {
+                    darkImage = await preview(localDarkPreview, dark: true)
                 }
             }
+            .task(id: darkImage != nil && animate && !reduceMotion) {
+                guard darkImage != nil, animate, !reduceMotion else {
+                    showingDark = false
+                    return
+                }
+                while !Task.isCancelled {
+                    do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+                    withAnimation(.easeInOut(duration: 0.45)) { showingDark.toggle() }
+                }
+            }
+    }
+
+    private func preview(_ local: URL?, dark: Bool) async -> UIImage? {
+        if let local {
+            if let image = UIImage(contentsOfFile: local.path) { return image }
+            if dark {
+                let png = local.deletingLastPathComponent().appendingPathComponent("dark.png")
+                if let source = CGImageSourceCreateWithURL(png as CFURL, nil),
+                   let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                       kCGImageSourceCreateThumbnailFromImageAlways: true,
+                       kCGImageSourceThumbnailMaxPixelSize: 900
+                   ] as CFDictionary) {
+                    return UIImage(cgImage: thumb)
+                }
+            }
+        }
+        guard let data = try? await ServiceClient.shared.carWallpaperHistoryPreview(work: id, dark: dark),
+              !Task.isCancelled else { return nil }
+        return UIImage(data: data)
     }
 
     private func badge(_ label: String) -> some View {
@@ -376,7 +410,8 @@ struct CanvasHistoryView: View {
             CarWallpaperHistoryRow(id: id, count: local?.modes.count ?? remote?.images.count ?? 1,
                                    width: local?.width ?? remote?.images.first?.width,
                                    height: local?.height ?? remote?.images.first?.height,
-                                   synced: synced, localPreview: local?.preview, previewRevision: carPreviewRevision)
+                                   synced: synced, localPreview: local?.preview, localDarkPreview: local?.darkPreview,
+                                   previewRevision: carPreviewRevision, animate: isVisible && scenePhase == .active)
                 .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
                 .listRowSeparator(.hidden)
                 .swipeActions(allowsFullSwipe: false) {
@@ -391,6 +426,13 @@ struct CanvasHistoryView: View {
         }
         if let offset = carNextOffset {
             Button("加载更多") { Task { await loadCarHistory(offset: offset) } }.disabled(carHistoryLoading)
+        }
+        if !ids.isEmpty {
+            Color.clear.frame(height: 18)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .accessibilityHidden(true)
         }
     }
 
@@ -1479,17 +1521,30 @@ struct CanvasSettingsView: View {
             Section("车机") {
                 if let car = UUID(uuidString: wallpaperCar) {
                     let screen = displayedCar == car ? carScreen : ServiceClient.cachedCarWallpaperScreen(car: car)
-                    HStack {
-                        Label("当前车机", systemImage: "car")
-                        Spacer()
-                        Text(screen?.description ?? "已绑定 · 尺寸待识别")
-                            .foregroundStyle(.secondary)
+                    Menu {
+                        Button { showingCarBinding = true } label: {
+                            Label("更换车机", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        Button(role: .destructive) { confirmingUnlink = true } label: {
+                            Label("解绑车机", systemImage: "link.badge.minus")
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Label("当前车机", systemImage: "car")
+                            Spacer(minLength: 0)
+                            Text(screen?.description ?? "尺寸待识别")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            CarWallpaperPresenceLabel(car: car)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
                     }
-                    Button("更换车机") { showingCarBinding = true }.disabled(unlinking)
+                    .disabled(unlinking)
                     if unlinking {
                         ProgressView("正在解绑…")
-                    } else {
-                        Button("解绑车机", role: .destructive) { confirmingUnlink = true }
                     }
                 } else {
                     Label("未绑定车机", systemImage: "car")

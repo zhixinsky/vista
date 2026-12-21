@@ -286,8 +286,13 @@ actor ServiceClient {
         return try JSONDecoder().decode(CarWallpaperHistoryPage.self, from: data)
     }
 
-    func carWallpaperHistoryPreview(work: String) async throws -> Data {
-        try await wallpaperSyncRequest("history/\(work)/preview", method: "GET")
+    func carWallpaperHistoryPreview(work: String, dark: Bool = false) async throws -> Data {
+        let path = "v1/car-wallpaper/sync/history/\(work)/preview"
+        guard dark else { return try await wallpaperSyncRequest("history/\(work)/preview", method: "GET") }
+        var components = URLComponents(url: Self.endpoint(path), resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "mode", value: "dark")]
+        guard let url = components?.url else { throw URLError(.badURL) }
+        return try await wallpaperSyncRequest(url, method: "GET")
     }
 
     func deleteCarWallpaperHistory(work: String) async throws {
@@ -295,11 +300,19 @@ actor ServiceClient {
     }
 
     func carWallpaperScreen(car: UUID) async throws -> CarWallpaperScreen? {
-        struct Display: Decodable { let screen: CarWallpaperScreen? }
+        try await carWallpaperConnection(car: car).screen
+    }
+
+    struct CarWallpaperConnection: Decodable {
+        let screen: CarWallpaperScreen?
+        let online: Bool?
+    }
+
+    func carWallpaperConnection(car: UUID) async throws -> CarWallpaperConnection {
         let data = try await wallpaperSyncRequest("cars/\(car.uuidString.lowercased())/screen", method: "GET")
-        let screen = try JSONDecoder().decode(Display.self, from: data).screen
-        UserDefaults.standard.set(screen?.rawValue, forKey: Self.carWallpaperScreenKey(car))
-        return screen
+        let connection = try JSONDecoder().decode(CarWallpaperConnection.self, from: data)
+        UserDefaults.standard.set(connection.screen?.rawValue, forKey: Self.carWallpaperScreenKey(car))
+        return connection
     }
 
     nonisolated static func cachedCarWallpaperScreen(car: UUID) -> CarWallpaperScreen? {

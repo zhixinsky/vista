@@ -18,6 +18,7 @@ final class CarWallpaperOutbox: ObservableObject {
 
         var directory: URL { CarWallpaperOutbox.directory(for: id) }
         var preview: URL { directory.appendingPathComponent("preview.jpg") }
+        var darkPreview: URL { directory.appendingPathComponent("preview-dark.jpg") }
         var size: CGSize { CGSize(width: width, height: height) }
     }
 
@@ -76,14 +77,14 @@ final class CarWallpaperOutbox: ObservableObject {
                     }
                     guard let data = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
                     try data.write(to: staging.appendingPathComponent("\(modes[index]).png"))
-                    if index == 0,
-                       let source = CGImageSourceCreateWithData(data as CFData, nil),
+                    if let source = CGImageSourceCreateWithData(data as CFData, nil),
                        let preview = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                            kCGImageSourceCreateThumbnailFromImageAlways: true,
                            kCGImageSourceThumbnailMaxPixelSize: 900
                        ] as CFDictionary),
                        let jpeg = UIImage(cgImage: preview).jpegData(compressionQuality: 0.85) {
-                        try jpeg.write(to: staging.appendingPathComponent("preview.jpg"))
+                        let name = index == 0 ? "preview.jpg" : "preview-dark.jpg"
+                        try jpeg.write(to: staging.appendingPathComponent(name))
                     }
                 }
             }
@@ -96,11 +97,6 @@ final class CarWallpaperOutbox: ObservableObject {
 
     private nonisolated static func read(_ folder: URL) throws -> Work {
         try JSONDecoder().decode(Work.self, from: Data(contentsOf: folder.appendingPathComponent("work.json")))
-    }
-
-    func syncWhenPossible(_ id: UUID) {
-        guard let car = UUID(uuidString: UserDefaults.standard.string(forKey: "CarWallpaperBoundCar") ?? "") else { return }
-        Task { try? await sync(id.uuidString.lowercased(), car: car) }
     }
 
     @discardableResult
