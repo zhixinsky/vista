@@ -113,7 +113,7 @@ struct CanvasHomeView: View {
                 tab = .wallpaper
             }, useCarPhotos: { photos in
                 guard let first = photos.first else { return }
-                galleryImport = GalleryImport(data: first.data, source: "car_wallpapers", carPhotos: photos)
+                galleryImport = GalleryImport(data: first.data, source: first.source, carPhotos: photos)
                 tab = .wallpaper
             }, source: $gallerySource, focusSeriesGroupID: $gallerySeriesGroupID, showsGalleryHeader: true)
         }

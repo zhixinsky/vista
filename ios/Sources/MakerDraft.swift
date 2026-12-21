@@ -97,7 +97,7 @@ enum MakerDraft {
         var imported: [MakerPhoto] = []
         do {
             for (pick, role) in zip(picks, roles) {
-                var photo = try importGalleryPhoto(GalleryPick(data: pick.data, source: "car_wallpapers",
+                var photo = try importGalleryPhoto(GalleryPick(data: pick.data, source: pick.source,
                                                               assetID: pick.assetID, cadillacCrop: pick.cadillacCrop))
                 photo.carGroup = group
                 photo.carRole = role

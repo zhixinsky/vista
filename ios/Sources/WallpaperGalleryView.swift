@@ -291,7 +291,7 @@ struct WallpaperGalleryView: View {
         case "share": SharedWallpaperGalleryView(use: use)
         case "bing": BingWallpaperGalleryView(use: use)
         case "commons": CommonsWallpaperGalleryView(use: use)
-        case "buick": BuickWallpaperGalleryView(use: use)
+        case "buick": BuickWallpaperGalleryView(use: useCarPhotos)
         case "test": ServerWallpaperGalleryView(category: category, use: use)
         case "series":
             SeriesGalleryView(category: category, use: use, focusGroupID: $focusSeriesGroupID,
