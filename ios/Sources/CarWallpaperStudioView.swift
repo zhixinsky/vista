@@ -1045,7 +1045,7 @@ struct CarWallpaperApplyProgress: View {
             Text(unbound ? "车机未绑定" : "车机暂未连接")
                 .font(.title3.weight(.bold))
                 .accessibilityAddTraits(.isHeader)
-            Text(unbound ? "壁纸文件已制作完成，请先在「设置 → 车机」绑定车机。"
+            Text(unbound ? "请在「设置>车机」绑定车机。"
                          : "壁纸文件已制作完成，连接车机后即可推送。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
