@@ -638,16 +638,17 @@ struct CarWallpaperPresenceLabel: View {
     let car: UUID
     var showsCapsule = false
     var showsConnectionTitle = false
+    var onPresenceChange: ((Bool?) -> Void)? = nil
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var colorScheme
     @State private var online: Bool?
 
     var body: some View {
         let title = online.map {
-            if showsConnectionTitle { return $0 ? "车机已连接" : "车机离线" }
+            if showsConnectionTitle { return $0 ? "车机已连接" : "未连接" }
             return $0 ? "在线" : "离线"
         } ?? "状态未知"
-        let color = online == true ? Color.green : Color.secondary
+        let color = online == true ? Color.green : showsConnectionTitle && online == false ? Color.orange : Color.secondary
         let textColor = showsConnectionTitle && online == true && colorScheme == .light
             ? Color(red: 0.04, green: 0.40, blue: 0.25)
             : color
@@ -672,11 +673,13 @@ struct CarWallpaperPresenceLabel: View {
             .fixedSize()
             .task(id: phase == .active ? car : nil) {
                 online = nil
+                onPresenceChange?(nil)
                 guard phase == .active else { return }
                 repeat {
                     let connection = try? await ServiceClient.shared.carWallpaperConnection(car: car)
                     guard !Task.isCancelled else { return }
                     online = connection?.online
+                    onPresenceChange?(online)
                     do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }
                 } while !Task.isCancelled
             }
@@ -844,7 +847,7 @@ final class CarWallpaperApplication: ObservableObject {
             switch self {
             case .preparing: return "正在制作壁纸文件"
             case .uploading: return "正在推送到车机"
-            case .success: return "壁纸应用成功"
+            case .success(let received): return received ? "壁纸应用成功" : "壁纸已提交"
             case .saved(let bound): return bound ? "车机壁纸已保存" : "车机未绑定"
             case .failed(let title, _): return title
             }
@@ -903,13 +906,28 @@ final class CarWallpaperApplication: ObservableObject {
 struct CarWallpaperApplyProgress: View {
     let phase: CarWallpaperApplication.Phase
     let dismiss: () -> Void
+    let viewCarHistory: () -> Void
     @AppStorage("CarWallpaperBoundCar") private var carID = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var presence: (car: UUID, online: Bool)?
 
     private let accent = Color(red: 0.04, green: 0.60, blue: 0.58)
     private let success = Color(red: 0.10, green: 0.68, blue: 0.38)
     private let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+
+    private var car: UUID? { UUID(uuidString: carID) }
+    private var online: Bool? {
+        guard let presence, presence.car == car else { return nil }
+        return presence.online
+    }
+
+    private var showsConnectionResult: Bool {
+        switch phase {
+        case .saved, .success(received: false): return car == nil || online == false
+        default: return false
+        }
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -921,10 +939,14 @@ struct CarWallpaperApplyProgress: View {
             }
         }
         .background {
-            Rectangle().fill(.ultraThinMaterial)
-                .overlay(Color.black.opacity(0.15))
-                .ignoresSafeArea()
-                .accessibilityHidden(true)
+            ZStack {
+                if online != true {
+                    Rectangle().fill(.ultraThinMaterial)
+                }
+                Color.black.opacity(0.15)
+            }
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
         }
     }
 
@@ -934,6 +956,8 @@ struct CarWallpaperApplyProgress: View {
             Group {
                 if phase.isWorking {
                     workingContent
+                } else if showsConnectionResult {
+                    connectionResult
                 } else {
                     resultContent
                 }
@@ -991,8 +1015,11 @@ struct CarWallpaperApplyProgress: View {
 
     @ViewBuilder
     private var connection: some View {
-        if let car = UUID(uuidString: carID) {
-            CarWallpaperPresenceLabel(car: car, showsCapsule: true, showsConnectionTitle: true)
+        if let car {
+            CarWallpaperPresenceLabel(car: car, showsCapsule: true, showsConnectionTitle: true) { status in
+                guard car == self.car else { return }
+                presence = status.map { (car, $0) }
+            }
         } else {
             Text("车机未绑定")
                 .font(.caption.weight(.semibold))
@@ -1001,6 +1028,64 @@ struct CarWallpaperApplyProgress: View {
                 .padding(.vertical, 4)
                 .background(.secondary.opacity(0.12), in: Capsule())
         }
+    }
+
+    private var connectionResult: some View {
+        let unbound = car == nil
+        return VStack(spacing: 10) {
+            Image(systemName: "car.front")
+                .font(.system(size: 29, weight: .semibold))
+                .foregroundStyle(.orange)
+                .frame(width: 66, height: 66)
+                .background(.orange.opacity(0.13), in: Circle())
+                .accessibilityHidden(true)
+
+            Text(unbound ? "车机未绑定" : "车机暂未连接")
+                .font(.title3.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            Text(unbound ? "壁纸文件已制作完成，请先在「设置 → 车机」绑定车机。"
+                         : "壁纸文件已制作完成，连接车机后即可推送。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(spacing: 0) {
+                connectionStep("壁纸文件已制作完成", icon: "checkmark.circle.fill", color: success)
+                Divider().padding(.leading, 38)
+                connectionStep(unbound ? "等待绑定车机并推送" : "等待连接车机并推送",
+                               icon: "clock", color: .orange)
+            }
+            .background(.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+            .padding(.vertical, 4)
+
+            Button(action: viewCarHistory) {
+                Text("查看我的壁纸")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .padding(.vertical, 2)
+                    .background(accent, in: RoundedRectangle(cornerRadius: 18))
+            }
+            .buttonStyle(.plain)
+        }
+        .multilineTextAlignment(.center)
+    }
+
+    private func connectionStep(_ title: String, icon: String, color: Color) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: icon)
+                .font(.headline)
+                .foregroundStyle(color)
+                .frame(width: 21)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
     }
 
     private var workingContent: some View {
@@ -1040,6 +1125,11 @@ struct CarWallpaperApplyProgress: View {
                 step(title: "推送到车机", state: preparing ? .waiting : .active)
             }
             .padding(.top, 2)
+
+            Text("关闭弹窗不影响壁纸制作和推送。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.bottom, 4)
     }

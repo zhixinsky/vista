@@ -56,6 +56,7 @@ struct CanvasHomeView: View {
     @State private var gallerySource = WallpaperGalleryView.Source.stock
     @State private var gallerySeriesGroupID: String?
     @State private var galleryImport: GalleryImport?
+    @State private var carHistoryRequest: UUID?
 
     var body: some View {
         TabView(selection: $tab) {
@@ -79,6 +80,10 @@ struct CanvasHomeView: View {
                         gallerySource = parent
                         gallerySeriesGroupID = entry.id
                         tab = .gallery
+                    },
+                    openCarHistory: {
+                        carHistoryRequest = UUID()
+                        tab = .history
                     }
                 )
             }
@@ -87,7 +92,9 @@ struct CanvasHomeView: View {
             galleryTab
                 .tabItem { Label("图库", systemImage: "photo.stack") }.tag(Tab.gallery)
 
-            CompatibleNavigation { CanvasHistoryView(showsPageHeader: true, isVisible: tab == .history) }
+            CompatibleNavigation {
+                CanvasHistoryView(showsPageHeader: true, isVisible: tab == .history, carHistoryRequest: carHistoryRequest)
+            }
                 .tabItem { Label("我的壁纸", systemImage: "photo.stack") }.tag(Tab.history)
 
             CompatibleNavigation { CanvasSettingsView(isVisible: tab == .settings) }
@@ -147,12 +154,18 @@ private extension View {
     }
 }
 
+private enum CarWallpaperHistorySyncState: String {
+    case pending = "未同步"
+    case syncing = "正在同步"
+    case synced = "已同步"
+}
+
 private struct CarWallpaperHistoryRow: View {
     let id: String
     let count: Int
     let width: Int?
     let height: Int?
-    let synced: Bool
+    let syncState: CarWallpaperHistorySyncState
     let localPreview: URL?
     let localDarkPreview: URL?
     let previewRevision: Int
@@ -183,7 +196,7 @@ private struct CarWallpaperHistoryRow: View {
             .overlay(alignment: .topTrailing) {
                 if let width, let height { badge("\(width) × \(height)").padding(5) }
             }
-            .overlay(alignment: .bottomTrailing) { badge(synced ? "已同步" : "未同步").padding(5) }
+            .overlay(alignment: .bottomTrailing) { badge(syncState.rawValue).padding(5) }
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .accessibilityElement(children: .combine)
             .task(id: "\(localPreview?.absoluteString ?? id)-\(previewRevision)") {
@@ -240,6 +253,7 @@ private enum WallpaperHistoryKind: String, CaseIterable, Identifiable {
 struct CanvasHistoryView: View {
     var showsPageHeader = false
     var isVisible = true
+    let carHistoryRequest: UUID?
     @EnvironmentObject var model: WorkshopModel
     @AppStorage("CarVistaSharedHistory") private var sharedHistory = ""
     @State private var clear = false
@@ -251,9 +265,10 @@ struct CanvasHistoryView: View {
     @State private var shareAuthor = ""
     @State private var sharingID: UUID?
     @State private var shareNotes: [UUID: String] = [:]
-    @State private var historyKind: WallpaperHistoryKind = .carPlay
+    @State private var historyKind: WallpaperHistoryKind
     @ObservedObject private var carOutbox = CarWallpaperOutbox.shared
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("CarWallpaperBoundCar") private var wallpaperCar = ""
     @State private var carActionError: String?
     @State private var carWorkToDelete: String?
     @State private var carPreviewRevision = 0
@@ -270,6 +285,13 @@ struct CanvasHistoryView: View {
     @State private var codePreview: UIImage?
     @State private var codeStatusRevision = 0
     @State private var showCache = false
+
+    init(showsPageHeader: Bool = false, isVisible: Bool = true, carHistoryRequest: UUID? = nil) {
+        self.showsPageHeader = showsPageHeader
+        self.isVisible = isVisible
+        self.carHistoryRequest = carHistoryRequest
+        _historyKind = State(initialValue: carHistoryRequest == nil ? .carPlay : .car)
+    }
     private func hasActiveCode(_ id: UUID) -> Bool {
         _ = codeStatusRevision
         let key = "CarVistaWallpaperCode.\(id.uuidString)"
@@ -331,7 +353,11 @@ struct CanvasHistoryView: View {
             guard isVisible, historyKind == .car, scenePhase == .active else { return }
             repeat {
                 await loadCarHistory()
-                do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
+                let waitingForReceipt = UUID(uuidString: wallpaperCar) != nil &&
+                    (carWorks.contains { !$0.synced && !carOutbox.deleted.contains($0.id) } ||
+                     carOutbox.works.contains { $0.received != true && $0.submittedTo != nil })
+                let delay: UInt64 = waitingForReceipt ? 10_000_000_000 : 30_000_000_000
+                do { try await Task.sleep(nanoseconds: delay) } catch { return }
             } while !Task.isCancelled
         }
         .refreshable {
@@ -409,11 +435,11 @@ struct CanvasHistoryView: View {
         ForEach(ids, id: \.self) { id in
             let local = carOutbox.works.first { $0.id == id }
             let remote = carWorks.first { $0.id == id }
-            let synced = (local?.received ?? false) || (remote?.synced ?? false)
+            let syncState = carSyncState(local: local, remote: remote, id: id)
             CarWallpaperHistoryRow(id: id, count: local?.modes.count ?? remote?.images.count ?? 1,
                                    width: local?.width ?? remote?.images.first?.width,
                                    height: local?.height ?? remote?.images.first?.height,
-                                   synced: synced, localPreview: local?.preview, localDarkPreview: local?.darkPreview,
+                                   syncState: syncState, localPreview: local?.preview, localDarkPreview: local?.darkPreview,
                                    previewRevision: carPreviewRevision, animate: isVisible && scenePhase == .active)
                 .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: id == ids.last ? 18 : 5, trailing: 12))
                 .listRowSeparator(.hidden)
@@ -426,6 +452,15 @@ struct CanvasHistoryView: View {
         if let offset = carNextOffset {
             Button("加载更多") { Task { await loadCarHistory(offset: offset) } }.disabled(carHistoryLoading)
         }
+    }
+
+    private func carSyncState(local: CarWallpaperOutbox.Work?,
+                              remote: ServiceClient.CarWallpaperHistoryPage.Work?,
+                              id: String) -> CarWallpaperHistorySyncState {
+        if local?.received == true || remote?.synced == true { return .synced }
+        guard UUID(uuidString: wallpaperCar) != nil else { return .pending }
+        if carOutbox.busy.contains(id) || local?.submittedTo != nil || remote != nil { return .syncing }
+        return .pending
     }
 
     private func deleteCarWork(_ id: String) {
@@ -469,6 +504,9 @@ struct CanvasHistoryView: View {
 
     var body: some View {
         historyPage
+            .onCompatibleChange(of: carHistoryRequest) { _, request in
+                if request != nil { historyKind = .car }
+            }
             .alert("车机壁纸", isPresented: Binding(
                 get: { carActionError != nil },
                 set: { if !$0 { carActionError = nil } }

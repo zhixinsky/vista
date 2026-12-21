@@ -19,6 +19,7 @@ struct ComposeWallpaperView: View {
     private let openShared: (() -> Void)?
     private let openSeries: ((GalleryCategory) -> Void)?
     private let openSeriesGroup: ((GalleryCategory, SeriesHomeEntry) -> Void)?
+    private let openCarHistory: (() -> Void)?
     @State private var photos: [MakerPhoto] = []
     @State private var selection: CompatiblePhoto?
     @State private var current = 0
@@ -33,6 +34,8 @@ struct ComposeWallpaperView: View {
     @State private var carPlayOutput: CarPlayOutput?
     @StateObject private var carApplication = CarWallpaperApplication()
     @State private var showingCarApplication = false
+    @State private var showingCarHistory = false
+    @State private var carHistoryRequest: UUID?
     @State private var notifyCarApplicationResult = false
     @State private var carSizeWarning: String?
     @AppStorage("CarWallpaperBoundCar") private var boundWallpaperCar = ""
@@ -77,7 +80,8 @@ struct ComposeWallpaperView: View {
         openGallery: (() -> Void)? = nil,
         openShared: (() -> Void)? = nil,
         openSeries: ((GalleryCategory) -> Void)? = nil,
-        openSeriesGroup: ((GalleryCategory, SeriesHomeEntry) -> Void)? = nil
+        openSeriesGroup: ((GalleryCategory, SeriesHomeEntry) -> Void)? = nil,
+        openCarHistory: (() -> Void)? = nil
     ) {
         _galleryImport = galleryImport
         self.isVisible = isVisible
@@ -86,6 +90,7 @@ struct ComposeWallpaperView: View {
         self.openShared = openShared
         self.openSeries = openSeries
         self.openSeriesGroup = openSeriesGroup
+        self.openCarHistory = openCarHistory
     }
     private var outputLabel: String {
         guard outputSize.width > 0, outputSize.height > 0 else { return "读取原图尺寸…" }
@@ -436,11 +441,14 @@ struct ComposeWallpaperView: View {
             .accessibilityHidden(showingCarApplication)
             .overlay {
                 if showingCarApplication, let phase = carApplication.phase {
-                    CarWallpaperApplyProgress(phase: phase) {
+                    CarWallpaperApplyProgress(phase: phase, dismiss: {
                         notifyCarApplicationResult = phase.isWorking
                         showingCarApplication = false
-                    }
+                    }, viewCarHistory: showCarHistory)
                 }
+            }
+            .compatibleDestination(isPresented: $showingCarHistory) {
+                CanvasHistoryView(carHistoryRequest: carHistoryRequest)
             }
             .alert(carApplication.phase?.title ?? "应用壁纸", isPresented: Binding(
                 get: { notifyCarApplicationResult && carApplication.phase?.isWorking == false },
@@ -463,6 +471,17 @@ struct ComposeWallpaperView: View {
             .sheet(item: $sharedComments, onDismiss: { sharedRevision += 1 }) { item in
                 ShareCommentsView(item: item)
             }
+    }
+
+    private func showCarHistory() {
+        notifyCarApplicationResult = false
+        showingCarApplication = false
+        if let openCarHistory {
+            openCarHistory()
+        } else {
+            carHistoryRequest = UUID()
+            showingCarHistory = true
+        }
     }
 
     private func downloadPhoto() {
