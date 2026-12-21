@@ -1210,15 +1210,15 @@ struct ApplyWallpaperView: View {
         let light = writableTarget("浅色", in: family)
         return VStack(spacing: 9) {
             HStack(alignment: .top, spacing: 10) {
-                modeCard("深色", family: family, writable: dark)
                 modeCard("浅色", family: family, writable: light)
+                modeCard("深色", family: family, writable: dark)
             }
             Button {
                 if let dark, let light { choose([dark, light], name: family.title) }
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "square.on.square")
-                    Text("同时写入深色与浅色")
+                    Text("同时写入浅色与深色")
                 }
                 .font(.caption.weight(.semibold))
                 .frame(maxWidth: .infinity)
@@ -1372,8 +1372,8 @@ struct CacheBrowserView: View {
             ForEach(targetFamilies(model.targets)) { family in
                 Section(family.title) {
                     HStack(alignment: .top, spacing: 12) {
-                        cacheColumn(family.targets.filter { $0.mode == "深色" })
                         cacheColumn(family.targets.filter { $0.mode == "浅色" })
+                        cacheColumn(family.targets.filter { $0.mode == "深色" })
                     }
                     ForEach(family.targets.filter { $0.mode != "深色" && $0.mode != "浅色" }) { target in
                         cacheCard(target)
