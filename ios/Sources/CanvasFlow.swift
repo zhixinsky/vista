@@ -1035,8 +1035,9 @@ struct ApplyWallpaperView: View {
 
         var createsCache: Bool { targets.contains(where: \.creatable) }
 
-        /// 确认页每多一行新旧对照就多一张横图，弹窗按行数定高，避免下方留白。
-        var sheetHeight: Double { 150 + 152 * Double(max(1, targets.count)) }
+        /// 确认页每多一行新旧对照就多一张横图，弹窗按行数定高；
+        /// 末尾多留一段空间，底部说明文字才不会贴边。
+        var sheetHeight: Double { 190 + 152 * Double(max(1, targets.count)) }
     }
 
     @EnvironmentObject var model: WorkshopModel
