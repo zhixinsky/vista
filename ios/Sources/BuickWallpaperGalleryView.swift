@@ -42,10 +42,12 @@ struct BuickWallpaperGalleryView: View {
     @State private var downloading: String?
     @State private var showDark = false
 
-    private var categoryID: String { selectedID ?? groups.first?.id ?? GalleryCategory.buick.id }
+    private var categoryID: String { selectedID ?? visibleGroups.first?.id ?? GalleryCategory.buick.id }
 
     private var visibleGroups: [SeriesGroup] {
-        groups.filter { $0.hidden == 0 || model.photoDownloadUnlocked }
+        groups.filter {
+            ($0.hidden == 0 || model.photoDownloadUnlocked) && $0.title != "未分组"
+        }
     }
 
     var body: some View {
