@@ -852,8 +852,8 @@ final class CarWallpaperApplication: ObservableObject {
 
         var title: String {
             switch self {
-            case .preparing: return "正在制作壁纸文件"
-            case .uploading: return "正在推送到车机"
+            case .preparing: return "正在上传图片"
+            case .uploading: return "服务器正在制作壁纸"
             case .success(let received): return received ? "壁纸应用成功" : "壁纸已提交"
             case .saved(let bound): return bound ? "车机壁纸已保存" : "车机未绑定"
             case .failed(let title, _): return title
@@ -862,12 +862,12 @@ final class CarWallpaperApplication: ObservableObject {
 
         var detail: String {
             switch self {
-            case .preparing: return "正在处理壁纸数据，请稍候…"
-            case .uploading: return "壁纸文件已生成，正在发送至车机…"
+            case .preparing: return "正在把处理好的壁纸发送到服务器…"
+            case .uploading: return "成品包在服务器上生成，完成后车机会自动取走。"
             case .success(let received):
                 return received ? "壁纸已成功推送到车机。" : "壁纸已成功提交，车机将自动同步。"
             case .saved(let bound):
-                return bound ? "成品已保存，可在「我的壁纸」查看或推送。" : "壁纸已制作完成，请在「我的壁纸」中查看。"
+                return bound ? "成品已保存，可在「我的壁纸」查看或推送。" : "成品已在服务器制作完成，绑定车机后车机会自动同步。"
             case .failed(_, let detail): return detail
             }
         }
@@ -877,36 +877,54 @@ final class CarWallpaperApplication: ObservableObject {
 
     func start(photos: [MakerPhoto]) {
         guard phase?.isWorking != true else { return }
-        let id = UUID()
-        let outbox = CarWallpaperOutbox.shared
         let targetCar = UUID(uuidString: UserDefaults.standard.string(forKey: "CarWallpaperBoundCar") ?? "")
         phase = .preparing
-        // Keep the task alive when the progress overlay is dismissed.
         Task {
             do {
-                try await outbox.prepare(id, photos: photos, targetCar: targetCar)
+                let images = try await Task.detached(priority: .userInitiated) {
+                    try CarWallpaperPushSize.require(photos)
+                    let modes = photos.count == 2 ? ["light", "dark"] : ["single"]
+                    return try photos.enumerated().map { index, photo in
+                        let image = try WallpaperRenderer.render(url: photo.url, preset: .original,
+                                                                 size: .zero, adjustment: photo.adjustment)
+                        guard let data = image.jpegData(compressionQuality: 0.95) else {
+                            throw CocoaError(.fileWriteUnknown)
+                        }
+                        return (modes[index], data)
+                    }
+                }.value
+                phase = .uploading
+                var job = try await ServiceClient.shared.createCarWallpaperJob(
+                    name: nil, car: targetCar, images: images)
+                // 出包在服务器上跑，轮询到完成为止；带上车机时任务一完成车机就会取走。
+                var checks = 0
+                while (job.state == "queued" || job.state == "building") && checks < 120 {
+                    try await Task.sleep(nanoseconds: 2_500_000_000)
+                    job = try await ServiceClient.shared.carWallpaperJob(job.id)
+                    checks += 1
+                }
+                if job.state == "ready" {
+                    // 车机每 15 秒取一次包；这里再等回执，别把「服务器做好了」当成「车机已装上」。
+                    var waits = 0
+                    while targetCar != nil, job.delivered_at == nil, waits < 20 {
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        guard !Task.isCancelled else { break }
+                        if let latest = try? await ServiceClient.shared.carWallpaperJob(job.id) { job = latest }
+                        waits += 1
+                    }
+                    if targetCar != nil && job.car == nil {
+                        // 车机 ID 没落进任务，车机永远不会来取包，不能报「已提交」。
+                        phase = .failed(title: "没有挂到车机", detail: "服务端没收到绑定车机信息，请重新绑定车机后再试。")
+                    } else {
+                        phase = targetCar == nil ? .saved(bound: false) : .success(received: job.delivered_at != nil)
+                    }
+                } else if job.state == "failed" {
+                    phase = .failed(title: "制作失败", detail: job.error ?? "服务器制作失败，请稍后重试。")
+                } else {
+                    phase = .failed(title: "制作超时", detail: "服务器还在制作，车机下次联网时会自动同步。")
+                }
             } catch {
                 phase = .failed(title: "制作失败", detail: error.localizedDescription)
-                return
-            }
-            let currentCar = UUID(uuidString: UserDefaults.standard.string(forKey: "CarWallpaperBoundCar") ?? "")
-            guard let car = targetCar, car == currentCar else {
-                phase = .saved(bound: currentCar != nil)
-                return
-            }
-            phase = .uploading
-            let workID = id.uuidString.lowercased()
-            do {
-                let received = try await outbox.sync(workID, car: car)
-                if outbox.works.first(where: { $0.id == workID })?.submittedTo != nil {
-                    phase = .success(received: received)
-                } else {
-                    phase = .saved(bound: true)
-                }
-            } catch let error as CarWallpaperPushSize.Invalid {
-                phase = .failed(title: "推送失败", detail: error.localizedDescription)
-            } catch {
-                phase = .failed(title: "推送失败", detail: "成品已保存，暂时无法推送，稍后会自动重试。")
             }
         }
     }

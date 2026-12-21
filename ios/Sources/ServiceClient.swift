@@ -347,6 +347,101 @@ actor ServiceClient {
         )
     }
 
+    // MARK: - 服务端制作车机主题（成品包）
+
+    struct CarWallpaperJob: Decodable, Identifiable {
+        struct Template: Decodable { let id: String; let title: String }
+        struct Image: Decodable { let mode: String; let width: Int; let height: Int }
+        struct Package: Decodable { let bytes: Int; let sha256: String; let entries: Int; let textures: Int }
+        let id: String
+        let state: String
+        let template: Template
+        let theme_id: String?
+        let theme_name: String?
+        let images: [Image]
+        let package: Package?
+        let progress: String?
+        let car: String?
+        let delivered_at: Double?
+        let error: String?
+        let created_at: Double
+        let updated_at: Double
+    }
+
+    func createCarWallpaperJob(name: String?, car: UUID?,
+                               images: [(String, Data)]) async throws -> CarWallpaperJob {
+        var fields: [String: String] = [:]
+        if let name, !name.trimmingCharacters(in: .whitespaces).isEmpty { fields["name"] = name }
+        if let car { fields["car"] = car.uuidString.lowercased() }
+        let (boundary, body) = carWallpaperJobMultipart(fields: fields, images: images)
+        let data = try await carJobRequest("", method: "POST", body: body,
+                                           contentType: "multipart/form-data; boundary=\(boundary)", timeout: 180)
+        return try JSONDecoder().decode(CarWallpaperJob.self, from: data)
+    }
+
+    func carWallpaperJob(_ id: String) async throws -> CarWallpaperJob {
+        try JSONDecoder().decode(CarWallpaperJob.self, from: try await carJobRequest(id, method: "GET"))
+    }
+
+    func carWallpaperJobs(offset: Int = 0) async throws -> (items: [CarWallpaperJob], next: Int?) {
+        struct Page: Decodable { let items: [CarWallpaperJob]; let next_offset: Int? }
+        let data = try await carJobRequest("", method: "GET",
+                                           query: [URLQueryItem(name: "offset", value: String(offset))])
+        let page = try JSONDecoder().decode(Page.self, from: data)
+        return (page.items, page.next_offset)
+    }
+
+    func carWallpaperJobPreview(_ id: String) async throws -> Data {
+        try await carJobRequest("\(id)/preview", method: "GET")
+    }
+
+    func pushCarWallpaperJob(_ id: String, car: UUID) async throws -> CarWallpaperJob {
+        let body = try JSONEncoder().encode(["car": car.uuidString.lowercased()])
+        let data = try await carJobRequest("\(id)/push", method: "POST", body: body,
+                                           contentType: "application/json")
+        return try JSONDecoder().decode(CarWallpaperJob.self, from: data)
+    }
+
+    func deleteCarWallpaperJob(_ id: String) async throws {
+        _ = try await carJobRequest(id, method: "DELETE")
+    }
+
+    private func carJobRequest(_ path: String, method: String, query: [URLQueryItem] = [], body: Data? = nil,
+                               contentType: String? = nil, timeout: TimeInterval = 60) async throws -> Data {
+        let base = Self.endpoint("v1/car-wallpaper/jobs")
+        var url = path.isEmpty ? base : base.appendingPathComponent(path)
+        if !query.isEmpty, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            components.queryItems = query
+            if let built = components.url { url = built }
+        }
+        guard let token = await ensureToken() else { throw URLError(.userAuthenticationRequired) }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        let result: (Data, URLResponse)
+        if let body { result = try await URLSession.shared.upload(for: request, from: body) }
+        else { result = try await URLSession.shared.data(for: request) }
+        try checkCarWallpaper(result.0, result.1, fallback: "无法连接车机主题服务，请重试。")
+        return result.0
+    }
+
+    private func carWallpaperJobMultipart(fields: [String: String],
+                                          images: [(String, Data)]) -> (String, Data) {
+        let boundary = "CarVista-\(UUID().uuidString)"
+        var body = Data()
+        for (name, value) in fields {
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
+        }
+        for (mode, data) in images {
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(mode)\"; filename=\"photo\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8))
+            body.append(data)
+            body.append(Data("\r\n".utf8))
+        }
+        body.append(Data("--\(boundary)--\r\n".utf8))
+        return (boundary, body)
+    }
+
     struct CarWallpaperDiagnostics: Decodable {
         let log: String
         let uploadedAt: Double

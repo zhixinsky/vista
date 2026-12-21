@@ -160,6 +160,101 @@ private enum CarWallpaperHistorySyncState: String {
     case synced = "已同步"
 }
 
+private struct CarWallpaperJobRow: View {
+    let job: ServiceClient.CarWallpaperJob
+    let hasCar: Bool
+    let push: () -> Void
+    let remove: () -> Void
+
+    @State private var preview: UIImage?
+
+    private var detail: String {
+        var parts = ["凯迪原厂主题", job.images.count == 2 ? "浅色＋深色" : "单图"]
+        if let package = job.package {
+            parts.append("\(package.entries) 个文件")
+            parts.append(ByteCountFormatter.string(fromByteCount: Int64(package.bytes), countStyle: .file))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var status: (title: String, symbol: String) {
+        switch job.state {
+        case "queued": return ("排队中", "clock")
+        case "building": return ("服务器正在制作", "gearshape.2")
+        case "failed": return ("制作失败", "exclamationmark.triangle")
+        default:
+            if job.delivered_at != nil { return ("车机已安装", "checkmark.circle") }
+            if job.car != nil { return ("已推送到车机", "car") }
+            return ("服务端成品", "shippingbox")
+        }
+    }
+
+    private var statusDetail: String? {
+        switch job.state {
+        case "building": return job.progress
+        case "failed": return job.error
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06))
+                if let preview {
+                    Image(uiImage: preview)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 132, height: 74)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else {
+                    Image(systemName: "car").foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 132, height: 74)
+            .clipped()
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(job.theme_name ?? job.template.title)
+                    .font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 6) {
+                    Label(status.title, systemImage: status.symbol)
+                        .font(.caption2)
+                        .foregroundStyle(job.state == "failed" ? Color.red : Color.secondary)
+                    if job.state == "queued" || job.state == "building" {
+                        ProgressView().controlSize(.mini)
+                    }
+                }
+                if let detail = statusDetail, !detail.isEmpty {
+                    Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            Spacer(minLength: 8)
+            if job.state == "ready" && job.car == nil && hasCar {
+                Button("推送", action: push)
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+            }
+        }
+        .padding(8)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(Rectangle())
+        .contextMenu {
+            if hasCar {
+                Button { push() } label: { Label("推送到当前车机", systemImage: "car") }
+            }
+            Button(role: .destructive) { remove() } label: { Label("删除", systemImage: "trash") }
+        }
+        .task(id: job.id) {
+            guard preview == nil else { return }
+            if let data = try? await ServiceClient.shared.carWallpaperJobPreview(job.id) {
+                preview = UIImage(data: data)
+            }
+        }
+    }
+}
+
 private struct CarWallpaperHistoryRow: View {
     let id: String
     let count: Int
@@ -274,6 +369,8 @@ struct CanvasHistoryView: View {
     @State private var carPushTargets: [String: UUID] = [:]
     @State private var carPreviewRevision = 0
     @State private var carWorks: [ServiceClient.CarWallpaperHistoryPage.Work] = []
+    @State private var carJobs: [ServiceClient.CarWallpaperJob] = []
+    @State private var jobPoll: Task<Void, Never>?
     @State private var carNextOffset: Int?
     @State private var carHistoryLoading = false
     @State private var carHistoryError: String?
@@ -432,13 +529,20 @@ struct CanvasHistoryView: View {
         if let carHistoryError {
             Text(carHistoryError).font(.footnote).foregroundStyle(.secondary)
             Button("重试") { Task { await loadCarHistory() } }.disabled(carHistoryLoading)
-        } else if ids.isEmpty {
+        } else if ids.isEmpty && carJobs.isEmpty {
             if carHistoryLoading {
                 ProgressView("正在加载车机壁纸…")
             } else {
                 CompatibleEmptyState("还没有车机壁纸", systemImage: "car",
                                      description: Text("通过「应用车机壁纸」制作的成品会出现在这里。"))
             }
+        }
+        ForEach(carJobs) { job in
+            CarWallpaperJobRow(job: job, hasCar: UUID(uuidString: wallpaperCar) != nil,
+                               push: { Task { await pushCarJob(job) } },
+                               remove: { Task { await deleteCarJob(job) } })
+                .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
+                .listRowSeparator(.hidden)
         }
         ForEach(ids, id: \.self) { id in
             let local = carOutbox.works.first { $0.id == id }
@@ -543,6 +647,47 @@ struct CanvasHistoryView: View {
         }
     }
 
+    /// 拉服务端任务列表；返回是否还有排队/制作中的任务。
+    private func refreshCarJobs() async -> Bool {
+        guard let page = try? await ServiceClient.shared.carWallpaperJobs() else { return false }
+        carJobs = page.items
+        return page.items.contains { $0.state == "queued" || $0.state == "building" }
+    }
+
+    /// 制作在服务器上跑，弹窗关掉也继续；这里只负责把进度同步到列表。
+    private func pollCarJobs() {
+        jobPoll?.cancel()
+        jobPoll = Task {
+            var rounds = 0
+            while !Task.isCancelled && rounds < 200 {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                if Task.isCancelled { return }
+                rounds += 1
+                let pending = await refreshCarJobs()
+                if !pending { return }
+            }
+        }
+    }
+
+    private func pushCarJob(_ job: ServiceClient.CarWallpaperJob) async {
+        guard let car = UUID(uuidString: wallpaperCar) else { return }
+        do {
+            let updated = try await ServiceClient.shared.pushCarWallpaperJob(job.id, car: car)
+            if let index = carJobs.firstIndex(where: { $0.id == updated.id }) { carJobs[index] = updated }
+        } catch {
+            carHistoryError = error.localizedDescription
+        }
+    }
+
+    private func deleteCarJob(_ job: ServiceClient.CarWallpaperJob) async {
+        do {
+            try await ServiceClient.shared.deleteCarWallpaperJob(job.id)
+            carJobs.removeAll { $0.id == job.id }
+        } catch {
+            carHistoryError = error.localizedDescription
+        }
+    }
+
     private func loadCarHistory(offset: Int = 0) async {
         guard !carHistoryLoading, offset == 0 || offset == carNextOffset else { return }
         carHistoryLoading = true
@@ -561,6 +706,10 @@ struct CanvasHistoryView: View {
             try Task.checkCancellation()
             var seen = Set<String>()
             carWorks = ((offset == 0 ? [] : carWorks) + items).filter { seen.insert($0.id).inserted }
+            if offset == 0 {
+                // 服务端任务（含制作中、失败）也列在车机壁纸里；失败不影响作品历史。
+                if await refreshCarJobs() { pollCarJobs() }
+            }
             carNextOffset = page.next_offset
             if offset == 0 {
                 carOutbox.reconcileHistory(carWorks, previouslyReceived: previouslyReceived,

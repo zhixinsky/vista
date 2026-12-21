@@ -64,6 +64,21 @@
 
 只统计直接挂在父级 `collection` 上、且已发布的资产时，才追加「未分组」。子系列本身也必须 `published = 1`。
 
+## GET /v1/gallery/categories/{category_id}/pairs
+
+无鉴权。用于「全图壁纸」等需要浅色/深色成对展示的分类。分类必须已发布、`kind` 属于 `catalog`、`buick`、`test`、`stock`、`series`，且父级链全部已发布，否则 404。`Cache-Control: no-store`。
+
+200 `{"items":[...]}`，每项：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | string | 分组 ID |
+| `title` | string | 分组名称 |
+| `light` | object? | 浅色槽位的资产，未上传时字段缺省 |
+| `dark` | object? | 深色槽位的资产，未上传时字段缺省 |
+
+槽位资产对象与 `/v1/catalog/{collection}` 的 item 相同：`id`、`title`、`width`、`height`、`preview_url`、`original_url`、`updated_at`。只返回 `hidden = 0` 的分组与 `published = 1` 的槽位资产，排序为分组 `sort_order, created_at`。分组与槽位存放在 `v2_gallery_pairs`、`v2_gallery_pair_slots`，由后台 `/api/admin/pairs*` 维护。
+
 ## GET /v1/catalog/{collection}
 
 无鉴权。路径别名：`buick` 与 `buick_gallery` 都读 collection `buick_gallery`。其他路径按原字符串当 collection。
