@@ -404,8 +404,13 @@ struct CanvasHistoryView: View {
     }
     private var sharedIDs: Set<String> { Set(sharedHistory.split(separator: "|").map(String.init)) }
     @State private var showingUploadedSeries = false
+    @State private var showingCreator = false
+    @State private var creatorJobID: String?
     private var toolsMenu: some View {
         Menu {
+            Button { creatorJobID = nil; showingCreator = true } label: {
+                Label("创作者中心", systemImage: "person.crop.circle.badge.plus")
+            }
             Button { showCache = true } label: { Label("壁纸缓存", systemImage: "folder") }
                 .accessibilityIdentifier("wallpaper.cache")
             Button { shareCodeInput = ""; enteringCode = true } label: { Label("输入分享码", systemImage: "text.badge.plus") }
@@ -549,6 +554,15 @@ struct CanvasHistoryView: View {
                                remove: { Task { await deleteCarJob(job) } })
                 .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
                 .listRowSeparator(.hidden)
+                .contextMenu {
+                    Button {
+                        creatorJobID = job.id
+                        showingCreator = true
+                    } label: {
+                        Label("发布到在线壁纸", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(job.state != "ready")
+                }
         }
         ForEach(ids, id: \.self) { id in
             let local = carOutbox.works.first { $0.id == id }
@@ -765,6 +779,9 @@ struct CanvasHistoryView: View {
             .onAppear { codeStatusRevision += 1 }
             .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in codeStatusRevision += 1 }
             .sheet(isPresented: $showingUploadedSeries) { UserSeriesView() }
+            .sheet(isPresented: $showingCreator, onDismiss: { creatorJobID = nil }) {
+                CreatorCenterView(jobID: creatorJobID)
+            }
             .compatibleDestination(isPresented: $showCache) { CacheBrowserView() }
             .alert("输入分享码", isPresented: $enteringCode) {
                 TextField("粘贴分享码", text: $shareCodeInput).textInputAutocapitalization(.characters).autocorrectionDisabled()
