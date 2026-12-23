@@ -389,6 +389,7 @@ struct CanvasHistoryView: View {
     @State private var codePreview: UIImage?
     @State private var codeStatusRevision = 0
     @State private var showCache = false
+    @State private var sendingPackage = false
 
     init(showsPageHeader: Bool = false, isVisible: Bool = true, carHistoryRequest: UUID? = nil) {
         self.showsPageHeader = showsPageHeader
@@ -408,6 +409,10 @@ struct CanvasHistoryView: View {
     @State private var creatorJobID: String?
     private var toolsMenu: some View {
         Menu {
+            Button { sendingPackage = true } label: {
+                Label("推送壁纸包", systemImage: "car")
+            }
+            .accessibilityIdentifier("history.car.send")
             Button { creatorJobID = nil; showingCreator = true } label: {
                 Label("创作者中心", systemImage: "person.crop.circle.badge.plus")
             }
@@ -782,6 +787,7 @@ struct CanvasHistoryView: View {
             .sheet(isPresented: $showingCreator, onDismiss: { creatorJobID = nil }) {
                 CreatorCenterView(jobID: creatorJobID)
             }
+            .sheet(isPresented: $sendingPackage) { CarWallpaperSendView() }
             .compatibleDestination(isPresented: $showCache) { CacheBrowserView() }
             .alert("输入分享码", isPresented: $enteringCode) {
                 TextField("粘贴分享码", text: $shareCodeInput).textInputAutocapitalization(.characters).autocorrectionDisabled()

@@ -93,7 +93,6 @@ struct CarWallpaperGalleryPicker: View {
     @State private var visiblePairCount = carWallpaperPageSize
     @State private var groups = GalleryCategory.savedSeriesGroups(GalleryCategory.carWallpapers.id)
     @State private var uploading = false
-    @State private var sendingToCar = false
     @State private var catalogRevision = 0
     @State private var showDark = false
     @State private var pendingAppearance: AppearanceChoice?
@@ -151,10 +150,6 @@ struct CarWallpaperGalleryPicker: View {
                 }
                 GalleryUploadButton { uploading = true }
                     .accessibilityIdentifier("gallery.car.upload")
-                Button { sendingToCar = true } label: {
-                    Label("手机发送壁纸", systemImage: "car")
-                }
-                .accessibilityIdentifier("gallery.car.send")
             }
             .padding(.horizontal, compactCategories ? 16 : nil)
             .disabled(download != nil)
@@ -192,7 +187,6 @@ struct CarWallpaperGalleryPicker: View {
         .overlay {
             if let choice = pendingAppearance { appearancePicker(choice) }
         }
-        .sheet(isPresented: $sendingToCar) { CarWallpaperSendView() }
         .sheet(isPresented: $uploading, onDismiss: {
             Task {
                 await reloadSections()
