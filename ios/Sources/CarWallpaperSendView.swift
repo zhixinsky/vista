@@ -29,6 +29,9 @@ struct CarWallpaperSendView: View {
     @State private var selected: [Slot: NSItemProvider] = [:]
     @State private var busy = false
     @State private var sent = false
+    @State private var sendingZIP = false
+    @State private var filePicker = false
+    @State private var zipFile: URL?
     @State private var message: String?
     private var slots: [Slot] { dual ? [.light, .dark] : [.single] }
     private var valid: Bool { !session.isEmpty && slots.allSatisfy { selected[$0] != nil } }
@@ -40,9 +43,23 @@ struct CarWallpaperSendView: View {
                     Button { openScanner() } label: { Label("扫描车机二维码", systemImage: "qrcode.viewfinder") }
                     if !session.isEmpty { Text("已连接车机 · \(code)") }
                 } footer: {
-                    Text("在车机「制作壁纸 → 从手机接收」打开二维码。")
+                    Text("在车机「导入壁纸 → 从手机接收或制作」打开二维码。")
                 }
                 if !session.isEmpty {
+                    Picker("发送方式", selection: $sendingZIP) {
+                        Text("选图制作").tag(false)
+                        Text("上传 ZIP").tag(true)
+                    }.pickerStyle(.segmented)
+                    if sent {
+                        Text(sendingZIP ? "ZIP 已发送。请在车机预览并确认应用。"
+                             : "已发送。回到车机查看预览并制作壁纸。")
+                    } else if sendingZIP {
+                        Button { filePicker = true } label: {
+                            Label(zipFile?.lastPathComponent ?? "从文件选择 ZIP", systemImage: "doc.zipper")
+                        }
+                        Button(busy ? "正在上传…" : "发送 ZIP 到车机") { Task { await sendZIP() } }
+                            .disabled(zipFile == nil || busy)
+                    } else {
                     Picker("模式", selection: $dual) {
                         Text("单图").tag(false)
                         Text("浅色＋深色").tag(true)
@@ -56,9 +73,6 @@ struct CarWallpaperSendView: View {
                             }
                         }
                     }
-                    if sent {
-                        Text("已发送。回到车机查看预览并制作壁纸。")
-                    } else {
                         Button(busy ? "正在发送…" : "发送到车机") { Task { await send() } }
                             .disabled(!valid || busy)
                     }
@@ -69,6 +83,12 @@ struct CarWallpaperSendView: View {
             .navigationTitle("上传车机壁纸")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { dismiss() }.disabled(busy) }
+            .fileImporter(isPresented: $filePicker, allowedContentTypes: [.zip]) { result in
+                switch result {
+                case .success(let file): zipFile = file; message = nil
+                case .failure(let error): message = error.localizedDescription
+                }
+            }
             .sheet(item: $picker) { slot in
                 SeriesPhotoPicker(selectionLimit: 1) { items in
                     if let item = items.first { selected[slot] = item }
@@ -135,9 +155,20 @@ struct CarWallpaperSendView: View {
         }
         do {
             try await ServiceClient.shared.claimCarWallpaper(code: code, qr: qr, session: candidate)
-            if self.code != code { selected = [:] }
+            if self.code != code { selected = [:]; zipFile = nil }
             self.code = code
             session = candidate
+        } catch { message = error.localizedDescription }
+    }
+
+    @MainActor private func sendZIP() async {
+        guard let zipFile, !busy, !session.isEmpty else { return }
+        busy = true
+        message = nil
+        defer { busy = false }
+        do {
+            try await ServiceClient.shared.sendCarWallpaperZIP(code: code, session: session, file: zipFile)
+            sent = true
         } catch { message = error.localizedDescription }
     }
 

@@ -240,6 +240,42 @@ actor ServiceClient {
         try checkCarWallpaper(data, response, fallback: "上传失败，请重试。")
     }
 
+    func sendCarWallpaperZIP(code: String, session: String, file: URL) async throws {
+        guard code.range(of: "^[A-HJ-NP-Z2-9]{8}$", options: .regularExpression) != nil,
+              let token = await ensureToken() else { throw URLError(.userAuthenticationRequired) }
+        let body = try await Task.detached {
+            let scoped = file.startAccessingSecurityScopedResource()
+            defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+            let limit = 48 * 1024 * 1024
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            let archive = try handle.read(upToCount: limit + 1) ?? Data()
+            guard !archive.isEmpty, archive.count <= limit else {
+                throw NSError(domain: "CarVistaCarWallpaper", code: 413,
+                              userInfo: [NSLocalizedDescriptionKey: "请选择不超过 48 MB 的 ZIP 壁纸包。"])
+            }
+            return Self.carWallpaperZIPMultipart(archive, filename: file.lastPathComponent)
+        }.value
+        var request = URLRequest(url: Self.endpoint("v1/car-wallpaper/\(code)/upload/ios"), timeoutInterval: 120)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(session, forHTTPHeaderField: "X-Wallpaper-Session")
+        request.setValue("zip", forHTTPHeaderField: "X-Wallpaper-Kind")
+        request.setValue("multipart/form-data; boundary=\(body.0)", forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await URLSession.shared.upload(for: request, from: body.1)
+        try checkCarWallpaper(data, response, fallback: "ZIP 上传失败，请重试。")
+    }
+
+    nonisolated private static func carWallpaperZIPMultipart(_ archive: Data, filename: String) -> (String, Data) {
+        let boundary = "CarVista-\(UUID().uuidString)"
+        let unsafe = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "\"\\/"))
+        let stem = String(filename.dropLast(4).prefix(90)).components(separatedBy: unsafe).joined(separator: "_")
+        var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"zip\"; filename=\"\(stem).zip\"\r\nContent-Type: application/zip\r\n\r\n".utf8)
+        body.append(archive)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        return (boundary, body)
+    }
+
     func bindWallpaperCar(code: String) async throws -> String {
         guard code.range(of: "^[A-HJ-NP-Z2-9]{8}$", options: .regularExpression) != nil else {
             throw NSError(domain: "CarVistaCarWallpaper", code: 400,
