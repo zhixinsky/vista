@@ -43,8 +43,9 @@ struct CreatorCenterView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
                 }
-                if loggedIn {
-                    ToolbarItem(placement: .primaryAction) {
+                // ToolbarContentBuilder 的 if 需要 iOS 16，条件放进 ToolbarItem 的 ViewBuilder 里兼容 iOS 15。
+                ToolbarItem(placement: .primaryAction) {
+                    if loggedIn {
                         Button {
                             submit = true
                         } label: {
@@ -89,7 +90,8 @@ struct CreatorCenterView: View {
                             Task {
                                 await CreatorClient.logout()
                                 loggedIn = false
-                                author = nil
+                                // if let author 的简写会遮蔽 @State，必须写 self.author。
+                                self.author = nil
                                 works = []
                             }
                         }
