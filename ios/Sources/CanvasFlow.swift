@@ -160,6 +160,9 @@ private enum CarWallpaperHistorySyncState: String {
     case synced = "已同步"
 }
 
+/// 车机壁纸列表统一预览比例：别克/凯迪都按这个比例裁切填满，保证行高整齐。
+private let carWallpaperPreviewRatio: CGFloat = 6.5
+
 private struct CarWallpaperJobRow: View {
     let job: ServiceClient.CarWallpaperJob
     let hasCar: Bool
@@ -167,11 +170,6 @@ private struct CarWallpaperJobRow: View {
     let remove: () -> Void
 
     @State private var preview: UIImage?
-
-    private var ratio: CGFloat {
-        guard let first = job.images.first, first.height > 0 else { return 6.5 }
-        return CGFloat(first.width) / CGFloat(first.height)
-    }
 
     /// 别克壁纸是 6008×934，凯迪是 8960×1320；按任务图片的实际尺寸判断，别写死。
     private var brand: String {
@@ -210,14 +208,15 @@ private struct CarWallpaperJobRow: View {
         VStack(alignment: .leading, spacing: 8) {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color(uiColor: .tertiarySystemFill))
-                .aspectRatio(ratio, contentMode: .fit)
+                .aspectRatio(carWallpaperPreviewRatio, contentMode: .fit)
                 .overlay {
                     if let preview {
                         GeometryReader { geometry in
                             Image(uiImage: preview)
                                 .resizable()
-                                .scaledToFit()
+                                .scaledToFill()
                                 .frame(width: geometry.size.width, height: geometry.size.height)
+                                .clipped()
                         }
                     } else {
                         Image(systemName: "car").foregroundStyle(.secondary)
@@ -290,11 +289,6 @@ private struct CarWallpaperHistoryRow: View {
     @State private var darkImage: UIImage?
     @State private var showingDark = false
 
-    private var ratio: CGFloat {
-        guard let width, let height, height > 0 else { return 6.5 }
-        return CGFloat(width) / CGFloat(height)
-    }
-
     private var brand: String {
         if width == 6008 { return "别克车机主题" }
         if width == 8960 { return "凯迪车机主题" }
@@ -313,12 +307,13 @@ private struct CarWallpaperHistoryRow: View {
         VStack(alignment: .leading, spacing: 8) {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color(uiColor: .tertiarySystemFill))
-                .aspectRatio(ratio, contentMode: .fit)
+                .aspectRatio(carWallpaperPreviewRatio, contentMode: .fit)
                 .overlay {
                     if let image = showingDark ? darkImage ?? image : image {
                         GeometryReader { geometry in
-                            Image(uiImage: image).resizable().scaledToFit()
+                            Image(uiImage: image).resizable().scaledToFill()
                                 .frame(width: geometry.size.width, height: geometry.size.height)
+                                .clipped()
                                 .id(showingDark)
                                 .transition(.opacity)
                         }
