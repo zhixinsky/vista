@@ -168,32 +168,33 @@ private struct CarWallpaperJobRow: View {
 
     @State private var preview: UIImage?
 
+    private var ratio: CGFloat {
+        guard let first = job.images.first, first.height > 0 else { return 6.5 }
+        return CGFloat(first.width) / CGFloat(first.height)
+    }
+
     /// 别克壁纸是 6008×934，凯迪是 8960×1320；按任务图片的实际尺寸判断，别写死。
     private var brand: String {
-        job.images.first?.width == 6008 ? "别克原厂主题" : "凯迪原厂主题"
+        let width = job.images.first?.width
+        if width == 6008 { return "别克车机主题" }
+        if width == 8960 { return "凯迪车机主题" }
+        return "车机主题"
     }
 
-    private var detail: String {
-        var parts = [brand, job.images.count == 2 ? "浅色＋深色" : "单图"]
-        if let package = job.package {
-            parts.append("\(package.entries) 个文件")
-            parts.append(ByteCountFormatter.string(fromByteCount: Int64(package.bytes), countStyle: .file))
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private var status: (title: String, symbol: String) {
+    private var statusTitle: String {
         switch job.state {
-        case "queued": return ("排队中", "clock")
-        case "building": return ("服务器正在制作", "gearshape.2")
-        case "failed": return ("制作失败", "exclamationmark.triangle")
+        case "queued": return "排队中"
+        case "building": return "服务器正在制作"
+        case "failed": return "制作失败"
         default:
             // 车机只负责取回成品，用户还要在车机「已制作」里点一下才算应用完。
-            if job.delivered_at != nil { return ("车机已应用", "checkmark.circle") }
-            if job.car != nil { return ("等待车机应用", "car") }
-            return ("服务端成品", "shippingbox")
+            if job.delivered_at != nil { return "车机已应用" }
+            if job.car != nil { return "等待车机应用" }
+            return "服务端成品"
         }
     }
+
+    private var working: Bool { job.state == "queued" || job.state == "building" }
 
     private var statusDetail: String? {
         switch job.state {
@@ -203,48 +204,52 @@ private struct CarWallpaperJobRow: View {
         }
     }
 
-    var body: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06))
-                if let preview {
-                    Image(uiImage: preview)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 132, height: 74)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                } else {
-                    Image(systemName: "car").foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: 132, height: 74)
-            .clipped()
+    private var created: Date { Date(timeIntervalSince1970: job.created_at / 1000) }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(job.theme_name ?? job.template.title)
-                    .font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                HStack(spacing: 6) {
-                    Label(status.title, systemImage: status.symbol)
-                        .font(.caption2)
-                        .foregroundStyle(job.state == "failed" ? Color.red : Color.secondary)
-                    if job.state == "queued" || job.state == "building" {
-                        ProgressView().controlSize(.mini)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(uiColor: .tertiarySystemFill))
+                .aspectRatio(ratio, contentMode: .fit)
+                .overlay {
+                    if let preview {
+                        GeometryReader { geometry in
+                            Image(uiImage: preview)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: geometry.size.width, height: geometry.size.height)
+                        }
+                    } else {
+                        Image(systemName: "car").foregroundStyle(.secondary)
                     }
                 }
-                if let detail = statusDetail, !detail.isEmpty {
-                    Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            HStack(spacing: 8) {
+                Image(systemName: "car.fill").font(.caption).foregroundStyle(.secondary)
+                Text(brand).font(.subheadline.weight(.semibold)).lineLimit(1)
+                tag(job.images.count == 2 ? "双图" : "单图")
+                Spacer(minLength: 8)
+                HStack(spacing: 4) {
+                    if working { ProgressView().controlSize(.mini) }
+                    Text(statusTitle)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(job.state == "failed" ? Color.red : Color.secondary)
+                        .lineLimit(1)
                 }
             }
-            Spacer(minLength: 8)
-            if job.state == "ready" && job.car == nil && hasCar {
-                Button("推送", action: push)
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
+
+            if let detail = statusDetail, !detail.isEmpty {
+                Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
             }
+
+            (Text(job.theme_name ?? job.template.title) + Text(" · ")
+                + Text(created, format: .dateTime.year().month().day().hour().minute()))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
-        .padding(8)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
         .contextMenu {
             if hasCar {
@@ -259,6 +264,14 @@ private struct CarWallpaperJobRow: View {
             }
         }
     }
+
+    private func tag(_ label: String) -> some View {
+        Text(label)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Color.primary.opacity(0.06), in: Capsule())
+    }
 }
 
 private struct CarWallpaperHistoryRow: View {
@@ -266,6 +279,7 @@ private struct CarWallpaperHistoryRow: View {
     let count: Int
     let width: Int?
     let height: Int?
+    let created: Date?
     let syncState: CarWallpaperHistorySyncState
     let localPreview: URL?
     let localDarkPreview: URL?
@@ -276,46 +290,78 @@ private struct CarWallpaperHistoryRow: View {
     @State private var darkImage: UIImage?
     @State private var showingDark = false
 
+    private var ratio: CGFloat {
+        guard let width, let height, height > 0 else { return 6.5 }
+        return CGFloat(width) / CGFloat(height)
+    }
+
+    private var brand: String {
+        if width == 6008 { return "别克车机主题" }
+        if width == 8960 { return "凯迪车机主题" }
+        return "车机主题"
+    }
+
+    private var statusColor: Color {
+        switch syncState {
+        case .pending: return .secondary
+        case .syncing: return CanvasTheme.accent
+        case .synced: return .green
+        }
+    }
+
     var body: some View {
-        let ratio = width.flatMap { width in height.map { CGFloat(width) / CGFloat(max(1, $0)) } } ?? 6.5
-        RoundedRectangle(cornerRadius: 10)
-            .fill(Color(uiColor: .tertiarySystemFill))
-            .aspectRatio(ratio, contentMode: .fit)
-            .overlay {
-                if let image = showingDark ? darkImage ?? image : image {
-                    GeometryReader { geometry in
-                        Image(uiImage: image).resizable().scaledToFit()
-                            .frame(width: geometry.size.width, height: geometry.size.height)
-                            .id(showingDark)
-                            .transition(.opacity)
+        VStack(alignment: .leading, spacing: 8) {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(uiColor: .tertiarySystemFill))
+                .aspectRatio(ratio, contentMode: .fit)
+                .overlay {
+                    if let image = showingDark ? darkImage ?? image : image {
+                        GeometryReader { geometry in
+                            Image(uiImage: image).resizable().scaledToFit()
+                                .frame(width: geometry.size.width, height: geometry.size.height)
+                                .id(showingDark)
+                                .transition(.opacity)
+                        }
+                    } else {
+                        Image(systemName: "car").foregroundStyle(.secondary)
                     }
-                } else {
-                    Image(systemName: "car").foregroundStyle(.secondary)
                 }
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            HStack(spacing: 8) {
+                Image(systemName: "car.fill").font(.caption).foregroundStyle(.secondary)
+                Text(brand).font(.subheadline.weight(.semibold)).lineLimit(1)
+                tag(count == 2 ? "双图" : "单图")
+                Spacer(minLength: 8)
+                Text(syncState.rawValue)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(statusColor)
+                    .lineLimit(1)
             }
-            .overlay(alignment: .topLeading) { badge(count == 2 ? "双图" : "单图").padding(5) }
-            .overlay(alignment: .topTrailing) {
-                if let width, let height { badge("\(width) × \(height)").padding(5) }
+
+            if let created {
+                Text(created, format: .dateTime.year().month().day().hour().minute())
+                    .font(.caption2).foregroundStyle(.secondary)
             }
-            .overlay(alignment: .bottomTrailing) { badge(syncState.rawValue).padding(5) }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .accessibilityElement(children: .combine)
-            .task(id: "\(localPreview?.absoluteString ?? id)-\(previewRevision)") {
-                if image == nil { image = await preview(localPreview, dark: false) }
-                if count == 2, darkImage == nil, !Task.isCancelled {
-                    darkImage = await preview(localDarkPreview, dark: true)
-                }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+        .task(id: "\(localPreview?.absoluteString ?? id)-\(previewRevision)") {
+            if image == nil { image = await preview(localPreview, dark: false) }
+            if count == 2, darkImage == nil, !Task.isCancelled {
+                darkImage = await preview(localDarkPreview, dark: true)
             }
-            .task(id: darkImage != nil && animate && !reduceMotion) {
-                guard darkImage != nil, animate, !reduceMotion else {
-                    showingDark = false
-                    return
-                }
-                while !Task.isCancelled {
-                    do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
-                    withAnimation(.easeInOut(duration: 0.45)) { showingDark.toggle() }
-                }
+        }
+        .task(id: darkImage != nil && animate && !reduceMotion) {
+            guard darkImage != nil, animate, !reduceMotion else {
+                showingDark = false
+                return
             }
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+                withAnimation(.easeInOut(duration: 0.45)) { showingDark.toggle() }
+            }
+        }
     }
 
     private func preview(_ local: URL?, dark: Bool) async -> UIImage? {
@@ -337,12 +383,12 @@ private struct CarWallpaperHistoryRow: View {
         return UIImage(data: data)
     }
 
-    private func badge(_ label: String) -> some View {
+    private func tag(_ label: String) -> some View {
         Text(label)
             .font(.caption2.weight(.semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(.secondary)
             .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(.black.opacity(0.72), in: Capsule())
+            .background(Color.primary.opacity(0.06), in: Capsule())
     }
 }
 
@@ -568,14 +614,24 @@ struct CanvasHistoryView: View {
                     }
                     .disabled(job.state != "ready")
                 }
+                .swipeActions(allowsFullSwipe: false) {
+                    Button("删除") { Task { await deleteCarJob(job) } }
+                        .tint(.red)
+                    if job.state == "ready" && job.car == nil && UUID(uuidString: wallpaperCar) != nil {
+                        Button("推送") { Task { await pushCarJob(job) } }
+                            .tint(CanvasTheme.accent)
+                    }
+                }
         }
         ForEach(ids, id: \.self) { id in
             let local = carOutbox.works.first { $0.id == id }
             let remote = carWorks.first { $0.id == id }
             let syncState = carSyncState(local: local, remote: remote, id: id)
+            let created = local?.created ?? remote.map { Date(timeIntervalSince1970: $0.created_at / 1000) }
             CarWallpaperHistoryRow(id: id, count: local?.modes.count ?? remote?.images.count ?? 1,
                                    width: local?.width ?? remote?.images.first?.width,
                                    height: local?.height ?? remote?.images.first?.height,
+                                   created: created,
                                    syncState: syncState, localPreview: local?.preview, localDarkPreview: local?.darkPreview,
                                    previewRevision: carPreviewRevision, animate: isVisible && scenePhase == .active)
                 .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: id == ids.last ? 18 : 5, trailing: 12))
@@ -593,7 +649,7 @@ struct CanvasHistoryView: View {
                         .tint(.red)
                         .disabled(carOutbox.busy.contains(id) || carPushTargets[id] != nil)
                     if UUID(uuidString: wallpaperCar) != nil && syncState == .pending {
-                        Button("同步") { Task { await pushCarWork(id, remote: remote) } }
+                        Button("推送") { Task { await pushCarWork(id, remote: remote) } }
                             .tint(CanvasTheme.accent)
                             .disabled(carOutbox.busy.contains(id) || carPushTargets[id] != nil)
                     }
