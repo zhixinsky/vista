@@ -17,7 +17,6 @@ struct CreatorCenterView: View {
     @State private var author: CreatorAuthor?
     @State private var works: [CreatorWork] = []
     @State private var earnings: CreatorEarnings?
-    @State private var shares: [CreatorShare] = []
     @State private var loading = false
     @State private var error: String?
     @State private var submit = false
@@ -124,6 +123,16 @@ struct CreatorCenterView: View {
                         .font(.caption2).foregroundStyle(.secondary)
                 }
             }
+            // 投稿入口始终放在列表顶部，作品数量增加后也仍然可见，不再依赖空列表按钮或工具栏图标。
+            Section {
+                Button {
+                    submit = true
+                } label: {
+                    Label("投稿新作品", systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+            }
             if loading && works.isEmpty {
                 Section { ProgressView("正在加载作品…") }
             } else if works.isEmpty {                Section {
@@ -138,10 +147,9 @@ struct CreatorCenterView: View {
             }
             ForEach(works) { work in
                 CreatorWorkRow(work: work, busy: busyID == work.id,
-                               shareStatus: shareStatus(of: work),
+                               makeFree: { setFree(work) },
                                unlist: { act(work, path: "unlist") },
-                               relist: { act(work, path: "relist") },
-                               share: { shareWork(work) })
+                               relist: { act(work, path: "relist") })
             }
         }
         .listStyle(.insetGrouped)
@@ -167,7 +175,6 @@ struct CreatorCenterView: View {
             author = try await CreatorClient.me()
             works = try await CreatorClient.works()
             earnings = try? await CreatorClient.earnings()
-            shares = (try? await CreatorClient.shares()) ?? []
             loggedIn = true
         } catch {
             let message = (error as? LocalizedError)?.errorDescription ?? "加载失败，请重试。"
@@ -181,20 +188,15 @@ struct CreatorCenterView: View {
         loading = false
     }
 
-    /// 只根据分享记录判断，不根据已购买/已收藏/已应用推断分享权。
-    private func shareStatus(of work: CreatorWork) -> String? {
-        shares.first(where: { $0.work_id == work.id && $0.status != "rejected" })?.status
-    }
-
-    private func shareWork(_ work: CreatorWork) {
+    private func setFree(_ work: CreatorWork) {
         guard busyID == nil else { return }
         busyID = work.id
         Task {
             do {
-                _ = try await CreatorClient.share(workId: work.id)
+                try await CreatorClient.setFree(work.id)
                 await load()
             } catch {
-                self.error = (error as? LocalizedError)?.errorDescription ?? "分享失败，请重试。"
+                self.error = (error as? LocalizedError)?.errorDescription ?? "操作失败，请重试。"
             }
             busyID = nil
         }
@@ -481,10 +483,9 @@ private struct CreatorSubmitView: View {
 private struct CreatorWorkRow: View {
     let work: CreatorWork
     let busy: Bool
-    let shareStatus: String?
+    let makeFree: () -> Void
     let unlist: () -> Void
     let relist: () -> Void
-    let share: () -> Void
 
     @State private var cover: UIImage?
 
@@ -530,12 +531,8 @@ private struct CreatorWorkRow: View {
             HStack(spacing: 8) {
                 if work.status == "approved" {
                     Button("下架") { unlist() }.buttonStyle(.bordered).disabled(busy)
-                    if shareStatus == "approved" {
-                        Text("分享已通过").font(.caption).foregroundStyle(.secondary)
-                    } else if shareStatus == "pending" {
-                        Text("分享审核中").font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        Button("分享到在线壁纸") { share() }.buttonStyle(.bordered).disabled(busy)
+                    if work.access == "paid" {
+                        Button("设为免费") { makeFree() }.buttonStyle(.bordered).disabled(busy)
                     }
                 } else if work.status == "unlisted" {
                     Button("重新上架") { relist() }.buttonStyle(.borderedProminent).disabled(busy)

@@ -277,6 +277,12 @@ enum CreatorClient {
                            contentType: "application/json", authenticated: true)
     }
 
+    /// 付费作品设为免费：已审核上架的直接转为普通免费包并退出车机创作者中心，不重新审核。
+    static func setFree(_ id: String) async throws {
+        _ = try await send("/works/\(id)/set-free", method: "POST", body: Data("{}".utf8),
+                           contentType: "application/json", authenticated: true)
+    }
+
     static func relist(_ id: String) async throws {
         _ = try await send("/works/\(id)/relist", method: "POST", body: Data("{}".utf8),
                            contentType: "application/json", authenticated: true)
