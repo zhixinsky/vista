@@ -123,7 +123,7 @@ struct CommonsWallpaperGalleryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Label("使用 Commons 主题找图前，请先开启 VPN。", systemImage: "network")
+                Label("请先开启 VPN。", systemImage: "network")
                     .font(.footnote).foregroundStyle(.secondary)
                 HStack {
                     TextField("搜索主题，例如 雪山 或 Alps", text: $searchText)
@@ -142,10 +142,10 @@ struct CommonsWallpaperGalleryView: View {
                         }
                     }
                 }
-                Toggle("超宽原图（别克大联屏）", isOn: $ultrawide)
+                Toggle("超宽原图（大联屏壁纸）", isOn: $ultrawide)
                     .onCompatibleChange(of: ultrawide) { _, _ in load(reset: true) }
                 if ultrawide {
-                    Text("筛选宽度 ≥ 2560 像素、宽高比 ≥ 3.5:1 的原图。别克预设仅适用于 6008×934 原图，其他尺寸请使用自由裁剪。")
+                    Text("筛选宽度 ≥ 2560 像素、宽高比 ≥ 3.5:1 的原图。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 12)], spacing: 16) {
