@@ -148,19 +148,21 @@ enum CreatorClient {
 
     // MARK: - 登录
 
-    static func sendCode(phone: String) async throws -> String? {
-        let data = try await send("/auth/sms", method: "POST",
-                                  body: try JSONSerialization.data(withJSONObject: ["phone": phone]),
+    static func login(phone: String, password: String) async throws -> CreatorAuthor {
+        let data = try await send("/auth/login", method: "POST",
+                                  body: try JSONSerialization.data(withJSONObject: ["phone": phone, "password": password]),
                                   contentType: "application/json")
-        struct Reply: Decodable { let sent: Bool; let dev_code: String? }
-        return try decode(Reply.self, from: data).dev_code
+        struct Reply: Decodable { let token: String; let author: CreatorAuthor }
+        let reply = try decode(Reply.self, from: data)
+        save(token: reply.token)
+        return reply.author
     }
 
-    static func login(phone: String, code: String, nickname: String) async throws -> CreatorAuthor {
-        var payload: [String: Any] = ["phone": phone, "code": code]
+    static func register(phone: String, password: String, nickname: String) async throws -> CreatorAuthor {
+        var payload: [String: Any] = ["phone": phone, "password": password]
         let name = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         if !name.isEmpty { payload["nickname"] = name }
-        let data = try await send("/auth/verify", method: "POST",
+        let data = try await send("/auth/register", method: "POST",
                                   body: try JSONSerialization.data(withJSONObject: payload),
                                   contentType: "application/json")
         struct Reply: Decodable { let token: String; let author: CreatorAuthor }

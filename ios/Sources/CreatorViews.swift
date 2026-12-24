@@ -222,25 +222,28 @@ struct CreatorCenterView: View {
 private struct CreatorLoginForm: View {
     let onLogin: (CreatorAuthor) -> Void
 
+    @State private var registerMode = false
     @State private var phone = ""
-    @State private var code = ""
     @State private var nickname = ""
-    @State private var sending = false
+    @State private var password = ""
+    @State private var confirm = ""
     @State private var busy = false
-    @State private var countdown = 0
-    @State private var devCode: String?
     @State private var error: String?
-
-    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("手机号登录").font(.title2.weight(.semibold))
+                    Text(registerMode ? "注册创作者账号" : "手机号登录").font(.title2.weight(.semibold))
                     Text("登录后可以投稿车机壁纸、查看审核状态和下载数据。iOS 与 H5 使用同一个作者账号。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                Picker("登录方式", selection: $registerMode) {
+                    Text("登录").tag(false)
+                    Text("注册").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: registerMode) { _ in error = nil }
                 VStack(alignment: .leading, spacing: 12) {
                     TextField("手机号", text: $phone)
                         .keyboardType(.numberPad)
@@ -248,66 +251,48 @@ private struct CreatorLoginForm: View {
                         .onChange(of: phone) { value in
                             phone = String(value.filter(\.isNumber).prefix(11))
                         }
-                    HStack(spacing: 8) {
-                        TextField("验证码", text: $code)
-                            .keyboardType(.numberPad)
-                            .textFieldStyle(.roundedBorder)
-                            .onChange(of: code) { value in
-                                code = String(value.filter(\.isNumber).prefix(6))
-                            }
-                        Button(sending ? "发送中…" : countdown > 0 ? "\(countdown) 秒" : "获取验证码") {
-                            sendCode()
-                        }
-                        .disabled(sending || countdown > 0 || phone.count != 11)
-                    }
-                    if let devCode {
-                        Text("开发模式验证码：\(devCode)")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                    TextField("昵称（可选）", text: $nickname)
+                    SecureField("密码（至少 8 位）", text: $password)
                         .textFieldStyle(.roundedBorder)
+                    if registerMode {
+                        SecureField("确认密码", text: $confirm)
+                            .textFieldStyle(.roundedBorder)
+                        TextField("昵称（可选）", text: $nickname)
+                            .textFieldStyle(.roundedBorder)
+                    }
                     if let error {
                         Text(error).font(.footnote).foregroundStyle(.red)
                     }
-                    Button(busy ? "正在登录…" : "登录 / 注册作者账号") { login() }
+                    Button(busy ? "正在处理…" : registerMode ? "注册并登录" : "登录") { submit() }
                         .buttonStyle(.borderedProminent)
                         .frame(maxWidth: .infinity)
-                        .disabled(busy || phone.count != 11 || code.count != 6)
+                        .disabled(busy || phone.count != 11 || password.count < 8 ||
+                                  (registerMode && confirm != password))
                 }
-                Text("首次登录会自动创建作者账号。免费或付费投稿都需要手机号验证，iOS 与 H5 使用同一个作者账号。")
+                Text(registerMode
+                     ? "首次使用请先注册。注册即表示同意原创或授权声明要求，禁止投稿未获授权的壁纸。"
+                     : "还没有账号？切换到「注册」创建作者账号。iOS 与 H5 使用同一个作者账号。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding(20)
         }
-        .onReceive(ticker) { _ in if countdown > 0 { countdown -= 1 } }
     }
 
-    private func sendCode() {
-        guard !sending else { return }
-        sending = true
-        error = nil
-        Task {
-            do {
-                devCode = try await CreatorClient.sendCode(phone: phone)
-                countdown = 60
-            } catch {
-                self.error = (error as? LocalizedError)?.errorDescription ?? "验证码发送失败"
-            }
-            sending = false
-        }
-    }
-
-    private func login() {
+    private func submit() {
         guard !busy else { return }
+        if registerMode && confirm != password {
+            error = "两次输入的密码不一致"
+            return
+        }
         busy = true
         error = nil
         Task {
             do {
-                let author = try await CreatorClient.login(phone: phone, code: code, nickname: nickname)
+                let author = registerMode
+                    ? try await CreatorClient.register(phone: phone, password: password, nickname: nickname)
+                    : try await CreatorClient.login(phone: phone, password: password)
                 onLogin(author)
             } catch {
-                self.error = (error as? LocalizedError)?.errorDescription ?? "登录失败"
+                self.error = (error as? LocalizedError)?.errorDescription ?? "操作失败"
             }
             busy = false
         }
