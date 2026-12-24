@@ -788,6 +788,12 @@ actor ServiceClient {
         } catch { }
     }
 
+    /// 车机图库等需要登记身份的接口使用同一份设备 token。
+    func authorizationHeader() async -> String? {
+        guard let token = await ensureToken() else { return nil }
+        return "Bearer \(token)"
+    }
+
     private func ensureToken() async -> String? {
         if let token, !token.isEmpty { return token }
         if let stored = KeychainStore.read("device_token"), !stored.isEmpty {

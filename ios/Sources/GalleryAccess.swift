@@ -4,6 +4,8 @@ import Foundation
 enum GalleryAccess {
     private static let session = URLSession(configuration: .ephemeral, delegate: GalleryRedirectPolicy(), delegateQueue: nil)
     private static let productKeys = ProductKeys()
+    /// 与服务器 CARVISTA_IOS_GALLERY_KEY 保持一致（默认值）；用于挡住随手调用接口的脚本。
+    private static let clientIdentifier = "carvista-ios-gallery-v1"
 
     static func protects(_ url: URL) -> Bool {
         let path = url.path
@@ -48,6 +50,10 @@ enum GalleryAccess {
         var request = URLRequest(url: url, timeoutInterval: 40)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(clientIdentifier, forHTTPHeaderField: "X-CarVista-Client")
+        if let authorization = await ServiceClient.shared.authorizationHeader() {
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        }
         request.httpBody = try JSONEncoder().encode(fields)
         let (bytes, response) = try await data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
