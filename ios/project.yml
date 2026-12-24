@@ -1,4 +1,4 @@
-﻿name: CarVista
+name: CarVista
 options:
   bundleIdPrefix: local.carvista
   deploymentTarget:
