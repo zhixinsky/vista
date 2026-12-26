@@ -427,8 +427,9 @@ actor ServiceClient {
         return (page.items, page.next_offset)
     }
 
-    func carWallpaperJobPreview(_ id: String) async throws -> Data {
-        try await carJobRequest("\(id)/preview", method: "GET")
+    func carWallpaperJobPreview(_ id: String, mode: String? = nil) async throws -> Data {
+        let query = mode.map { [URLQueryItem(name: "mode", value: $0)] } ?? []
+        return try await carJobRequest("\(id)/preview", method: "GET", query: query)
     }
 
     func pushCarWallpaperJob(_ id: String, car: UUID) async throws -> CarWallpaperJob {

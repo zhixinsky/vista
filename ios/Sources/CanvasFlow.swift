@@ -165,8 +165,12 @@ private let carWallpaperPreviewRatio: CGFloat = 6.5
 
 private struct CarWallpaperJobRow: View {
     let job: ServiceClient.CarWallpaperJob
+    let animate: Bool
 
     @State private var preview: UIImage?
+    @State private var darkPreview: UIImage?
+    @State private var showingDark = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 别克壁纸是 6008×934，凯迪是 8960×1320；按任务图片的实际尺寸判断，别写死。
     private var brand: String {
@@ -197,13 +201,15 @@ private struct CarWallpaperJobRow: View {
                 .fill(Color(uiColor: .tertiarySystemFill))
                 .aspectRatio(carWallpaperPreviewRatio, contentMode: .fit)
                 .overlay {
-                    if let preview {
+                    if let image = showingDark ? darkPreview ?? preview : preview {
                         GeometryReader { geometry in
-                            Image(uiImage: preview)
+                            Image(uiImage: image)
                                 .resizable()
                                 .scaledToFill()
                                 .frame(width: geometry.size.width, height: geometry.size.height)
                                 .clipped()
+                                .id(showingDark)
+                                .transition(.opacity)
                         }
                     } else {
                         Image(systemName: "car").foregroundStyle(.secondary)
@@ -230,11 +236,33 @@ private struct CarWallpaperJobRow: View {
         .contentShape(Rectangle())
         .task(id: job.id) {
             guard preview == nil else { return }
-            if let data = try? await ServiceClient.shared.carWallpaperJobPreview(job.id) {
+            if dual {
+                if let data = try? await ServiceClient.shared.carWallpaperJobPreview(job.id, mode: "light") {
+                    preview = UIImage(data: data)
+                }
+                if let data = try? await ServiceClient.shared.carWallpaperJobPreview(job.id, mode: "dark"),
+                   !Task.isCancelled {
+                    darkPreview = UIImage(data: data)
+                }
+            }
+            if preview == nil,
+               let data = try? await ServiceClient.shared.carWallpaperJobPreview(job.id) {
                 preview = UIImage(data: data)
             }
         }
+        .task(id: darkPreview != nil && animate && !reduceMotion) {
+            guard darkPreview != nil, animate, !reduceMotion else {
+                showingDark = false
+                return
+            }
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+                withAnimation(.easeInOut(duration: 0.45)) { showingDark.toggle() }
+            }
+        }
     }
+
+    private var dual: Bool { job.images.count == 2 }
 
     private func tag(_ label: String) -> some View {
         Text(label)
@@ -562,7 +590,7 @@ struct CanvasHistoryView: View {
             }
         }
         ForEach(carJobs) { job in
-            CarWallpaperJobRow(job: job)
+            CarWallpaperJobRow(job: job, animate: isVisible && scenePhase == .active)
                 .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
                 .listRowSeparator(.hidden)
                 .swipeActions(allowsFullSwipe: false) {
