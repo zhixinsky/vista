@@ -165,9 +165,6 @@ private let carWallpaperPreviewRatio: CGFloat = 6.5
 
 private struct CarWallpaperJobRow: View {
     let job: ServiceClient.CarWallpaperJob
-    let hasCar: Bool
-    let push: () -> Void
-    let remove: () -> Void
 
     @State private var preview: UIImage?
 
@@ -193,16 +190,6 @@ private struct CarWallpaperJobRow: View {
     }
 
     private var working: Bool { job.state == "queued" || job.state == "building" }
-
-    private var statusDetail: String? {
-        switch job.state {
-        case "building": return job.progress
-        case "failed": return job.error
-        default: return nil
-        }
-    }
-
-    private var created: Date { Date(timeIntervalSince1970: job.created_at / 1000) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -238,24 +225,9 @@ private struct CarWallpaperJobRow: View {
                 }
             }
 
-            if let detail = statusDetail, !detail.isEmpty {
-                Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-            }
-
-            (Text(job.theme_name ?? job.template.title) + Text(" · ")
-                + Text(created, format: .dateTime.year().month().day().hour().minute()))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
-        .contextMenu {
-            if hasCar {
-                Button { push() } label: { Label("推送到当前车机", systemImage: "car") }
-            }
-            Button(role: .destructive) { remove() } label: { Label("删除", systemImage: "trash") }
-        }
         .task(id: job.id) {
             guard preview == nil else { return }
             if let data = try? await ServiceClient.shared.carWallpaperJobPreview(job.id) {
@@ -278,7 +250,6 @@ private struct CarWallpaperHistoryRow: View {
     let count: Int
     let width: Int?
     let height: Int?
-    let created: Date?
     let syncState: CarWallpaperHistorySyncState
     let localPreview: URL?
     let localDarkPreview: URL?
@@ -334,10 +305,6 @@ private struct CarWallpaperHistoryRow: View {
                     .lineLimit(1)
             }
 
-            if let created {
-                Text(created, format: .dateTime.year().month().day().hour().minute())
-                    .font(.caption2).foregroundStyle(.secondary)
-            }
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
@@ -595,9 +562,7 @@ struct CanvasHistoryView: View {
             }
         }
         ForEach(carJobs) { job in
-            CarWallpaperJobRow(job: job, hasCar: UUID(uuidString: wallpaperCar) != nil,
-                               push: { Task { await pushCarJob(job) } },
-                               remove: { Task { await deleteCarJob(job) } })
+            CarWallpaperJobRow(job: job)
                 .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
                 .listRowSeparator(.hidden)
                 .contextMenu {
@@ -612,7 +577,7 @@ struct CanvasHistoryView: View {
                 .swipeActions(allowsFullSwipe: false) {
                     Button("删除") { Task { await deleteCarJob(job) } }
                         .tint(.red)
-                    if job.state == "ready" && job.car == nil && UUID(uuidString: wallpaperCar) != nil {
+                    if job.state != "failed" && UUID(uuidString: wallpaperCar) != nil {
                         Button("推送") { Task { await pushCarJob(job) } }
                             .tint(CanvasTheme.accent)
                     }
@@ -622,28 +587,18 @@ struct CanvasHistoryView: View {
             let local = carOutbox.works.first { $0.id == id }
             let remote = carWorks.first { $0.id == id }
             let syncState = carSyncState(local: local, remote: remote, id: id)
-            let created = local?.created ?? remote.map { Date(timeIntervalSince1970: $0.created_at / 1000) }
             CarWallpaperHistoryRow(id: id, count: local?.modes.count ?? remote?.images.count ?? 1,
                                    width: local?.width ?? remote?.images.first?.width,
                                    height: local?.height ?? remote?.images.first?.height,
-                                   created: created,
                                    syncState: syncState, localPreview: local?.preview, localDarkPreview: local?.darkPreview,
                                    previewRevision: carPreviewRevision, animate: isVisible && scenePhase == .active)
                 .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: id == ids.last ? 18 : 5, trailing: 12))
                 .listRowSeparator(.hidden)
-                .contextMenu {
-                    Button {
-                        Task { await pushCarWork(id, remote: remote) }
-                    } label: {
-                        Label("推送到当前车机", systemImage: "car")
-                    }
-                    .disabled(syncState != .pending || carOutbox.busy.contains(id))
-                }
                 .swipeActions(allowsFullSwipe: false) {
                     Button("删除") { carWorkToDelete = id }
                         .tint(.red)
                         .disabled(carOutbox.busy.contains(id) || carPushTargets[id] != nil)
-                    if UUID(uuidString: wallpaperCar) != nil && syncState == .pending {
+                    if UUID(uuidString: wallpaperCar) != nil {
                         Button("推送") { Task { await pushCarWork(id, remote: remote) } }
                             .tint(CanvasTheme.accent)
                             .disabled(carOutbox.busy.contains(id) || carPushTargets[id] != nil)
