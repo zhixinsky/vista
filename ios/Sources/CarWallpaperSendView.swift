@@ -37,6 +37,16 @@ struct CarWallpaperSendView: View {
     @State private var message: String?
     private var slots: [Slot] { dual ? [.light, .dark] : [.single] }
     private var valid: Bool { !session.isEmpty && slots.allSatisfy { selected[$0] != nil } }
+    /// 弹窗高度跟随当前内容自适应，底部多留一点空白。
+    private var sheetHeight: CGFloat {
+        if session.isEmpty {
+            return scanning ? 480 : (scanProblem == nil ? 480 : 370)
+        }
+        if sendingZIP {
+            return 420 + (message == nil ? 0 : 30) + (busy ? 30 : 0)
+        }
+        return 420 + CGFloat(slots.count) * 44 + (message == nil ? 0 : 30) + (busy ? 30 : 0)
+    }
 
     var body: some View {
         NavigationView {
@@ -138,6 +148,7 @@ struct CarWallpaperSendView: View {
                 await openScanner()
             }
         }.navigationViewStyle(.stack)
+            .modifier(CarWallpaperSendSheetHeight(height: sheetHeight))
     }
 
     @MainActor
@@ -249,6 +260,20 @@ struct CarWallpaperSendView: View {
             throw CocoaError(.fileReadCorruptFile)
         }
         return jpeg
+    }
+}
+
+private struct CarWallpaperSendSheetHeight: ViewModifier {
+    let height: CGFloat
+
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content
+                .presentationDetents([.height(height)])
+                .presentationDragIndicator(.visible)
+        } else {
+            content
+        }
     }
 }
 
