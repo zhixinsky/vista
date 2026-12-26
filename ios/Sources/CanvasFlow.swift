@@ -201,18 +201,21 @@ private struct CarWallpaperJobRow: View {
                 .fill(Color(uiColor: .tertiarySystemFill))
                 .aspectRatio(carWallpaperPreviewRatio, contentMode: .fit)
                 .overlay {
-                    if let image = showingDark ? darkPreview ?? preview : preview {
-                        GeometryReader { geometry in
-                            Image(uiImage: image)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: geometry.size.width, height: geometry.size.height)
-                                .clipped()
-                                .id(showingDark)
-                                .transition(.opacity)
-                        }
-                    } else {
+                    if preview == nil && darkPreview == nil {
                         Image(systemName: "car").foregroundStyle(.secondary)
+                    } else {
+                        GeometryReader { geometry in
+                            ZStack {
+                                if let base = preview ?? darkPreview {
+                                    previewImage(base, size: geometry.size)
+                                }
+                                if preview != nil, let dark = darkPreview {
+                                    previewImage(dark, size: geometry.size)
+                                        .opacity(showingDark ? 1 : 0)
+                                }
+                            }
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                        }
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -257,12 +260,18 @@ private struct CarWallpaperJobRow: View {
             }
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
-                withAnimation(.easeInOut(duration: 0.45)) { showingDark.toggle() }
+                withAnimation(.easeInOut(duration: 0.65)) { showingDark.toggle() }
             }
         }
     }
 
     private var dual: Bool { job.images.count == 2 }
+
+    private func previewImage(_ image: UIImage, size: CGSize) -> some View {
+        Image(uiImage: image).resizable().scaledToFill()
+            .frame(width: size.width, height: size.height)
+            .clipped()
+    }
 
     private func tag(_ label: String) -> some View {
         Text(label)
@@ -308,16 +317,21 @@ private struct CarWallpaperHistoryRow: View {
                 .fill(Color(uiColor: .tertiarySystemFill))
                 .aspectRatio(carWallpaperPreviewRatio, contentMode: .fit)
                 .overlay {
-                    if let image = showingDark ? darkImage ?? image : image {
-                        GeometryReader { geometry in
-                            Image(uiImage: image).resizable().scaledToFill()
-                                .frame(width: geometry.size.width, height: geometry.size.height)
-                                .clipped()
-                                .id(showingDark)
-                                .transition(.opacity)
-                        }
-                    } else {
+                    if image == nil && darkImage == nil {
                         Image(systemName: "car").foregroundStyle(.secondary)
+                    } else {
+                        GeometryReader { geometry in
+                            ZStack {
+                                if let base = image ?? darkImage {
+                                    previewImage(base, size: geometry.size)
+                                }
+                                if image != nil, let dark = darkImage {
+                                    previewImage(dark, size: geometry.size)
+                                        .opacity(showingDark ? 1 : 0)
+                                }
+                            }
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                        }
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -349,9 +363,15 @@ private struct CarWallpaperHistoryRow: View {
             }
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
-                withAnimation(.easeInOut(duration: 0.45)) { showingDark.toggle() }
+                withAnimation(.easeInOut(duration: 0.65)) { showingDark.toggle() }
             }
         }
+    }
+
+    private func previewImage(_ image: UIImage, size: CGSize) -> some View {
+        Image(uiImage: image).resizable().scaledToFill()
+            .frame(width: size.width, height: size.height)
+            .clipped()
     }
 
     private func preview(_ local: URL?, dark: Bool) async -> UIImage? {

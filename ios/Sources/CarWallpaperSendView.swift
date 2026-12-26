@@ -25,6 +25,8 @@ struct CarWallpaperSendView: View {
     @State private var session = ""
     @State private var dual = false
     @State private var scanning = false
+    @State private var cameraChecked = false
+    @State private var scanProblem: String?
     @State private var picker: Slot?
     @State private var selected: [Slot: NSItemProvider] = [:]
     @State private var busy = false
@@ -40,10 +42,45 @@ struct CarWallpaperSendView: View {
         NavigationView {
             Form {
                 Section {
-                    Button { openScanner() } label: { Label("扫描车机二维码", systemImage: "qrcode.viewfinder") }
-                    if !session.isEmpty { Text("已连接车机 · \(code)") }
+                    Text("在车机 CarVista 的「导入壁纸 → 从手机接收或制作」打开二维码，然后用手机扫描。连接成功后，可以在这里上传 ZIP 壁纸包或选择图片推送到车机。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if scanning {
+                        if #available(iOS 16.0, *) {
+                            CarWallpaperScanner { result in
+                                scanning = false
+                                if let result { handleQR(result) }
+                                else { scanProblem = "相机暂不可用，请检查相机权限，或稍后重试。" }
+                            }
+                            .frame(height: 220)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 16)
+                                    .strokeBorder(.white.opacity(0.85), lineWidth: 2)
+                                    .frame(width: 154, height: 154)
+                                    .allowsHitTesting(false)
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                            .accessibilityLabel("车机壁纸接收二维码相机")
+                        }
+                    } else if !session.isEmpty {
+                        Label("已连接车机 · \(code)", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    } else {
+                        if let scanProblem {
+                            Text(scanProblem).font(.footnote).foregroundStyle(.secondary)
+                        } else {
+                            ProgressView("正在打开相机…")
+                        }
+                        Button {
+                            scanProblem = nil
+                            Task { await openScanner() }
+                        } label: {
+                            Label("重新扫描车机二维码", systemImage: "qrcode.viewfinder")
+                        }
+                    }
+                    if busy { ProgressView("正在连接车机…") }
                 } footer: {
-                    Text("在车机「导入壁纸 → 从手机接收或制作」打开二维码。")
+                    Text("如果相机不可用，也可以用手机相机直接扫描车机二维码，打开上传网页。")
                 }
                 if !session.isEmpty {
                     Picker("发送方式", selection: $sendingZIP) {
@@ -80,7 +117,7 @@ struct CarWallpaperSendView: View {
                 if let message { Text(message).font(.footnote) }
             }
             .disabled(busy || sent)
-            .navigationTitle("上传车机壁纸")
+            .navigationTitle("推送壁纸包")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { dismiss() }.disabled(busy) }
             .fileImporter(isPresented: $filePicker, allowedContentTypes: [.zip]) { result in
@@ -95,31 +132,33 @@ struct CarWallpaperSendView: View {
                     picker = nil
                 }
             }
-            .sheet(isPresented: $scanning) {
-                if #available(iOS 16.0, *) {
-                    CarWallpaperScanner { result in
-                        scanning = false
-                        if let result { handleQR(result) }
-                        else { message = "相机暂不可用，或用手机相机打开上传网页。" }
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        Button("关闭") { scanning = false }
-                            .padding().background(.regularMaterial, in: Capsule()).padding()
-                    }
-                }
+            .task {
+                guard !cameraChecked else { return }
+                cameraChecked = true
+                await openScanner()
             }
         }.navigationViewStyle(.stack)
     }
 
-    private func openScanner() {
+    @MainActor
+    private func openScanner() async {
         if #available(iOS 16.0, *), DataScannerViewController.isSupported {
-            AVCaptureDevice.requestAccess(for: .video) { granted in
-                DispatchQueue.main.async {
-                    if granted && DataScannerViewController.isAvailable { scanning = true }
-                    else { message = "相机暂不可用，或用手机相机打开上传网页。" }
-                }
+            let granted = await withCheckedContinuation { continuation in
+                AVCaptureDevice.requestAccess(for: .video) { continuation.resume(returning: $0) }
             }
-        } else { message = "此设备请用手机相机扫二维码打开上传网页。" }
+            guard granted else {
+                scanProblem = "相机权限被拒绝，请在系统设置中允许 CarVista 使用相机，或使用手机相机扫码打开的网页。"
+                return
+            }
+            guard DataScannerViewController.isAvailable else {
+                scanProblem = "相机暂不可用，请稍后重试，或用手机相机扫码打开上传网页。"
+                return
+            }
+            scanProblem = nil
+            scanning = true
+        } else {
+            scanProblem = "此设备请用手机相机扫二维码打开上传网页。"
+        }
     }
 
     private func handleQR(_ value: String) {
