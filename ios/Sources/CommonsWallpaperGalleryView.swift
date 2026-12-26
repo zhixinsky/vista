@@ -123,8 +123,6 @@ struct CommonsWallpaperGalleryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Label("请先开启 VPN。", systemImage: "network")
-                    .font(.footnote).foregroundStyle(.secondary)
                 HStack {
                     TextField("搜索主题，例如 雪山 或 Alps", text: $searchText)
                         .textFieldStyle(.roundedBorder)
