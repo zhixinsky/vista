@@ -565,18 +565,15 @@ struct CanvasHistoryView: View {
             CarWallpaperJobRow(job: job)
                 .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
                 .listRowSeparator(.hidden)
-                .contextMenu {
-                    Button {
-                        creatorJobID = job.id
-                        showingCreator = true
-                    } label: {
-                        Label("发布到在线壁纸", systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(job.state != "ready")
-                }
                 .swipeActions(allowsFullSwipe: false) {
                     Button("删除") { Task { await deleteCarJob(job) } }
                         .tint(.red)
+                    Button("发布") {
+                        creatorJobID = job.id
+                        showingCreator = true
+                    }
+                    .tint(.blue)
+                    .disabled(job.state != "ready")
                     if job.state != "failed" && UUID(uuidString: wallpaperCar) != nil {
                         Button("推送") { Task { await pushCarJob(job) } }
                             .tint(CanvasTheme.accent)
