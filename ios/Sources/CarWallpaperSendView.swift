@@ -284,11 +284,10 @@ private struct CarWallpaperScanner: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(completion) }
 
     func makeUIViewController(context: Context) -> Host {
+        // 在初始化时关闭 VisionKit 自带的引导文案与识别高亮，避免相机画面出现 “Slow down” 等系统提示。
         let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])],
-                                                qualityLevel: .balanced, recognizesMultipleItems: false)
-        // 关闭 VisionKit 自带的引导文案与识别高亮，避免相机画面出现 “Slow down” 等系统提示。
-        scanner.isGuidanceEnabled = false
-        scanner.isHighlightingEnabled = false
+                                                qualityLevel: .balanced, recognizesMultipleItems: false,
+                                                isGuidanceEnabled: false, isHighlightingEnabled: false)
         scanner.delegate = context.coordinator
         return Host(scanner: scanner, failed: { context.coordinator.finish(nil) })
     }
