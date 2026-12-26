@@ -488,6 +488,8 @@ struct ComposeWallpaperView: View {
         guard let photo, !locked else { return }
         savingPhoto = true
         problem = nil
+        // 浅色 + 深色是一组车机壁纸，下载时两张一起保存到相册。
+        let targets = carPhotos.isEmpty ? [photo] : carPhotos
         Task {
             defer { savingPhoto = false }
             let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
@@ -496,15 +498,20 @@ struct ComposeWallpaperView: View {
                 return
             }
             do {
-                let png = try await Task.detached {
-                    try autoreleasepool {
-                        let image = try WallpaperRenderer.render(url: photo.url, preset: .original, size: .zero, adjustment: photo.adjustment)
-                        guard let data = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
-                        return data
+                let saved = try await Task.detached {
+                    try targets.map { target in
+                        try autoreleasepool {
+                            let image = try WallpaperRenderer.render(url: target.url, preset: .original,
+                                                                     size: .zero, adjustment: target.adjustment)
+                            guard let data = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
+                            return data
+                        }
                     }
                 }.value
                 try await PHPhotoLibrary.shared().performChanges {
-                    PHAssetCreationRequest.forAsset().addResource(with: .photo, data: png, options: nil)
+                    for data in saved {
+                        PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
+                    }
                 }
                 savedToPhotos = true
             } catch {
