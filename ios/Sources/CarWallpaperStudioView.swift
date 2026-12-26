@@ -841,19 +841,21 @@ enum CarWallpaperPushSize {
 final class CarWallpaperApplication: ObservableObject {
     enum Phase: Hashable {
         case preparing
-        case uploading
+        case building
+        case delivering
         case success(received: Bool)
         case saved(bound: Bool)
         case failed(title: String, detail: String)
 
         var isWorking: Bool {
-            self == .preparing || self == .uploading
+            self == .preparing || self == .building || self == .delivering
         }
 
         var title: String {
             switch self {
             case .preparing: return "正在上传图片"
-            case .uploading: return "服务器正在制作壁纸"
+            case .building: return "服务器正在制作壁纸"
+            case .delivering: return "正在推送到车机"
             case .success(let received): return received ? "壁纸应用成功" : "壁纸已提交"
             case .saved(let bound): return bound ? "车机壁纸已保存" : "车机未绑定"
             case .failed(let title, _): return title
@@ -863,7 +865,8 @@ final class CarWallpaperApplication: ObservableObject {
         var detail: String {
             switch self {
             case .preparing: return "正在把处理好的壁纸发送到服务器…"
-            case .uploading: return "成品包在服务器上生成，完成后车机会自动取走。"
+            case .building: return "成品包生成后会自动推送到车机。"
+            case .delivering: return "服务器已生成成品，正在等待车机接收同步。"
             case .success(let received):
                 return received ? "壁纸已成功推送到车机。" : "壁纸已成功提交，车机将自动同步。"
             case .saved(let bound):
@@ -893,7 +896,7 @@ final class CarWallpaperApplication: ObservableObject {
                         return (modes[index], data)
                     }
                 }.value
-                phase = .uploading
+                phase = .building
                 var job = try await ServiceClient.shared.createCarWallpaperJob(
                     name: nil, car: targetCar, images: images)
                 // 出包在服务器上跑，轮询到完成为止；带上车机时任务一完成车机就会取走。
@@ -904,10 +907,11 @@ final class CarWallpaperApplication: ObservableObject {
                     checks += 1
                 }
                 if job.state == "ready" {
-                    // 车机每 15 秒取一次包；这里再等回执，别把「服务器做好了」当成「车机已装上」。
+                    // 车机每 15 秒取一次包：短暂等待回执，超时后按已提交处理，避免进度窗长时间停在“推送到车机”。
+                    phase = .delivering
                     var waits = 0
-                    while targetCar != nil, job.delivered_at == nil, waits < 20 {
-                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    while targetCar != nil, job.delivered_at == nil, waits < 10 {
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
                         guard !Task.isCancelled else { break }
                         if let latest = try? await ServiceClient.shared.carWallpaperJob(job.id) { job = latest }
                         waits += 1
@@ -1118,7 +1122,8 @@ struct CarWallpaperApplyProgress: View {
     private var workingContent: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 13) {
-                Image(systemName: phase == .preparing ? "doc.text" : "icloud.and.arrow.up")
+                Image(systemName: phase == .preparing ? "doc.text"
+                      : phase == .delivering ? "car" : "icloud.and.arrow.up")
                     .font(.system(size: 26, weight: .medium))
                     .foregroundStyle(accent)
                     .frame(width: 58, height: 58)
@@ -1136,7 +1141,8 @@ struct CarWallpaperApplyProgress: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 let preparing = phase == .preparing
-                step(title: "制作壁纸文件", state: preparing ? .active : .completed)
+                let making = phase == .preparing || phase == .building
+                step(title: "上传并制作壁纸", state: making ? .active : .completed)
                     .overlay(alignment: .topLeading) {
                         GeometryReader { geometry in
                             Path { path in
@@ -1149,7 +1155,7 @@ struct CarWallpaperApplyProgress: View {
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                     }
-                step(title: "推送到车机", state: preparing ? .waiting : .active)
+                step(title: "推送到车机", state: making ? .waiting : .active)
             }
             .padding(.top, 2)
 
