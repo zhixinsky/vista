@@ -61,6 +61,19 @@ struct CatalogLoad {
 
 enum CatalogLibrary {
     private struct Feed: Decodable { let items: [RemoteAsset] }
+    private static let thumbnailRequests = ThumbnailRequests()
+
+    private actor ThumbnailRequests {
+        private var pending: [String: Task<URL, Error>] = [:]
+
+        func file(_ url: URL, name: String, timeout: TimeInterval) async throws -> URL {
+            if let task = pending[name] { return try await task.value }
+            let task = Task { try await CatalogLibrary.cachedFile(url, name: name, timeout: timeout) }
+            pending[name] = task
+            defer { pending[name] = nil }
+            return try await task.value
+        }
+    }
 
     static func initial(_ collection: CatalogCollection) -> CatalogLoad {
         if !ServiceGate.enabled { return CatalogLoad(items: [], note: "当前无法连接后台。") }
@@ -81,9 +94,27 @@ enum CatalogLibrary {
 
     static func thumbnail(_ item: CatalogItem, timeout: TimeInterval = 30) async -> UIImage? {
         let asset = item.remote
-        guard let file = try? await cachedFile(ServiceClient.publicURL(asset.previewURL),
-                                              name: fileName("preview", asset, "jpg"), timeout: timeout) else { return nil }
+        guard let file = try? await thumbnailFile(asset, timeout: timeout) else { return nil }
         return UIImage(contentsOfFile: file.path)
+    }
+
+    static func prefetchThumbnails(_ assets: [RemoteAsset]) async {
+        await withTaskGroup(of: Void.self) { group in
+            for offset in 0..<min(2, assets.count) {
+                group.addTask(priority: .utility) {
+                    for index in stride(from: offset, to: assets.count, by: 2) {
+                        guard !Task.isCancelled else { break }
+                        _ = try? await thumbnailFile(assets[index], timeout: 12)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func thumbnailFile(_ asset: RemoteAsset, timeout: TimeInterval) async throws -> URL {
+        try Task.checkCancellation()
+        let url = ServiceClient.publicURL(asset.previewURL)
+        return try await thumbnailRequests.file(url, name: fileName("preview", asset, "jpg"), timeout: timeout)
     }
 
     static func originalData(_ item: CatalogItem) async throws -> Data {

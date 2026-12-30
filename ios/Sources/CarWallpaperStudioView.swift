@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 private let carWallpaperPageSize = 30
+private let carWallpaperPrefetchStep = 6
 
 enum CarWallpaperGalleryCatalog {
     struct SectionChoice: Decodable, Hashable, Identifiable {
@@ -10,11 +11,12 @@ enum CarWallpaperGalleryCatalog {
         let title: String
         let cadillac: Bool?
         let legacyGroupID: String?
+        let description: String?
 
-        static let empty = Self(id: "", title: "", cadillac: nil, legacyGroupID: nil)
+        static let empty = Self(id: "", title: "", cadillac: nil, legacyGroupID: nil, description: nil)
 
         enum CodingKeys: String, CodingKey {
-            case id, title, cadillac
+            case id, title, cadillac, description
             case legacyGroupID = "legacy_group_id"
         }
     }
@@ -91,6 +93,7 @@ struct CarWallpaperGalleryPicker: View {
     @State private var sectionProblem: String?
     @State private var catalog: [String: [Pair]] = [:]
     @State private var visiblePairCount = carWallpaperPageSize
+    @State private var prefetchStart = 0
     @State private var groups = GalleryCategory.savedSeriesGroups(GalleryCategory.carWallpapers.id)
     @State private var uploading = false
     @State private var catalogRevision = 0
@@ -117,6 +120,11 @@ struct CarWallpaperGalleryPicker: View {
         return sections.isEmpty ? legacyGroups.first : nil
     }
     private var selectedContentID: String { legacyGroup?.id ?? section.id }
+
+    private var upcomingThumbnails: [RemoteAsset] {
+        guard legacyGroup == nil, let pairs = catalog[section.id] else { return [] }
+        return pairs.dropFirst(prefetchStart).prefix(carWallpaperPrefetchStep * 2).map(\.light)
+    }
     private var sectionLinks: [SectionLink] {
         sections.map { SectionLink(id: $0.id, title: $0.title) }
             + legacyGroups.map { SectionLink(id: $0.id, title: $0.title) }
@@ -153,6 +161,15 @@ struct CarWallpaperGalleryPicker: View {
             }
             .padding(.horizontal, compactCategories ? 16 : nil)
             .disabled(download != nil)
+            if legacyGroup == nil, let description = section.description, !description.isEmpty {
+                Text(verbatim: description)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal)
+                    .accessibilityIdentifier("gallery.car.categoryDescription")
+            }
             if let problem = sectionProblem ?? problem {
                 Text(problem).font(.footnote).foregroundStyle(.secondary)
                     .padding(.horizontal)
@@ -168,7 +185,11 @@ struct CarWallpaperGalleryPicker: View {
         .task(id: selectedContentID) {
             problem = nil
             visiblePairCount = carWallpaperPageSize
+            prefetchStart = 0
             if legacyGroup == nil && !section.id.isEmpty { await reloadPairs(section) }
+        }
+        .task(id: upcomingThumbnails) {
+            await CatalogLibrary.prefetchThumbnails(upcomingThumbnails)
         }
         .task(id: reduceMotion || legacyGroup != nil ? "" : section.id) {
             showDark = false
@@ -283,7 +304,12 @@ struct CarWallpaperGalleryPicker: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(pair.title)
                         .onAppear {
-                            guard pair.id == visiblePairs.last?.id, section.id == sectionID,
+                            guard section.id == sectionID else { return }
+                            if let index = pairs.firstIndex(where: { $0.id == pair.id }) {
+                                let batch = index / carWallpaperPrefetchStep * carWallpaperPrefetchStep
+                                if batch > prefetchStart { prefetchStart = batch }
+                            }
+                            guard pair.id == visiblePairs.last?.id,
                                   visiblePairCount == pageEnd, pageEnd < pairs.count else { return }
                             visiblePairCount = min(pageEnd + carWallpaperPageSize, pairs.count)
                         }
