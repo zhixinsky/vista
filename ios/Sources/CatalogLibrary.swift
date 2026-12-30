@@ -79,9 +79,10 @@ enum CatalogLibrary {
         return CatalogLoad(items: saved, note: saved.isEmpty ? "无法连接后台，请检查网络。" : "")
     }
 
-    static func thumbnail(_ item: CatalogItem) async -> UIImage? {
+    static func thumbnail(_ item: CatalogItem, timeout: TimeInterval = 30) async -> UIImage? {
         let asset = item.remote
-        guard let file = try? await cachedFile(ServiceClient.publicURL(asset.previewURL), name: fileName("preview", asset, "jpg")) else { return nil }
+        guard let file = try? await cachedFile(ServiceClient.publicURL(asset.previewURL),
+                                              name: fileName("preview", asset, "jpg"), timeout: timeout) else { return nil }
         return UIImage(contentsOfFile: file.path)
     }
 
@@ -230,13 +231,13 @@ enum CatalogLibrary {
         return "remote-\(String(hash, radix: 16)).img"
     }
 
-    private static func cachedFile(_ remote: URL, name: String) async throws -> URL {
+    private static func cachedFile(_ remote: URL, name: String, timeout: TimeInterval = 30) async throws -> URL {
         let destination = try directory().appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: destination.path) {
             if imageFile(destination) { return destination }
             try? FileManager.default.removeItem(at: destination)
         }
-        let request = URLRequest(url: remote, timeoutInterval: 30)
+        let request = URLRequest(url: remote, timeoutInterval: timeout)
         if GalleryAccess.protects(remote) {
             let (data, response) = try await GalleryAccess.data(for: request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),

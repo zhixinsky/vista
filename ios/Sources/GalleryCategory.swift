@@ -204,6 +204,8 @@ struct ServerWallpaperGalleryView: View {
     private var hasMore: Bool { pageSize != nil && visibleCount < items.count }
 
     var body: some View {
+        let pageItems = visibleItems
+        let pageEnd = visibleCount
         ZStack {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -214,11 +216,19 @@ struct ServerWallpaperGalleryView: View {
                 }
                 if seriesGrid || category.kind == "stock" {
                     LazyVGrid(columns: WallpaperGridPreview.columns, spacing: 16) {
-                        ForEach(visibleItems) { item in wallpaperButton(item) }
+                        ForEach(pageItems) { item in
+                            wallpaperButton(item).onAppear {
+                                advanceIfLast(item, last: pageItems.last, pageEnd: pageEnd)
+                            }
+                        }
                     }
                 } else {
                     LazyVStack(alignment: .leading, spacing: 16) {
-                        ForEach(visibleItems) { item in wallpaperButton(item) }
+                        ForEach(pageItems) { item in
+                            wallpaperButton(item).onAppear {
+                                advanceIfLast(item, last: pageItems.last, pageEnd: pageEnd)
+                            }
+                        }
                     }
                 }
                 if hasMore {
@@ -285,6 +295,11 @@ struct ServerWallpaperGalleryView: View {
     private func showNextPage() {
         guard let pageSize else { return }
         visibleCount = min(visibleCount + pageSize, items.count)
+    }
+
+    private func advanceIfLast(_ item: CatalogItem, last: CatalogItem?, pageEnd: Int) {
+        guard hasMore, visibleCount == pageEnd, item.id == last?.id else { return }
+        showNextPage()
     }
 
     private func reload() async {

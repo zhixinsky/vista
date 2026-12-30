@@ -170,7 +170,7 @@ struct CarWallpaperGalleryPicker: View {
             visiblePairCount = carWallpaperPageSize
             if legacyGroup == nil && !section.id.isEmpty { await reloadPairs(section) }
         }
-        .task(id: reduceMotion || legacyGroup != nil) {
+        .task(id: reduceMotion || legacyGroup != nil ? "" : section.id) {
             showDark = false
             guard !reduceMotion, legacyGroup == nil, !section.id.isEmpty else { return }
             while !Task.isCancelled {
@@ -256,6 +256,9 @@ struct CarWallpaperGalleryPicker: View {
     private var pairedGallery: some View {
         ScrollView {
             if let pairs = catalog[section.id] {
+                let pageEnd = visiblePairCount
+                let sectionID = section.id
+                let visiblePairs = Array(pairs.prefix(pageEnd))
                 if let note = compatibilityNote(for: pairs) {
                     GallerySeriesNote(text: note)
                 }
@@ -266,7 +269,7 @@ struct CarWallpaperGalleryPicker: View {
                         .padding(.top, 30)
                 }
                 LazyVStack(spacing: 14) {
-                    ForEach(Array(pairs.prefix(visiblePairCount))) { pair in
+                    ForEach(visiblePairs) { pair in
                         Button {
                             if allowsDual { download = Import(assets: [pair.light, pair.dark], section: section) }
                             else { pendingAppearance = AppearanceChoice(pair: pair, section: section) }
@@ -279,6 +282,11 @@ struct CarWallpaperGalleryPicker: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(pair.title)
+                        .onAppear {
+                            guard pair.id == visiblePairs.last?.id, section.id == sectionID,
+                                  visiblePairCount == pageEnd, pageEnd < pairs.count else { return }
+                            visiblePairCount = min(pageEnd + carWallpaperPageSize, pairs.count)
+                        }
                     }
                 }
                 .padding(.horizontal)
@@ -305,10 +313,6 @@ struct CarWallpaperGalleryPicker: View {
                     .buttonStyle(.plain)
                     .padding(.horizontal)
                     .padding(.bottom, 8)
-                    .onAppear {
-                        // 这一行滑到眼前就续一页；追加后它会被推到下方，不会连着全加载。
-                        visiblePairCount = min(visiblePairCount + carWallpaperPageSize, pairs.count)
-                    }
                 }
             } else if section.id.isEmpty {
                 Text("暂无壁纸")
@@ -462,6 +466,13 @@ private struct CarWallpaperPairPreview: View {
     let showDark: Bool
     @State private var lightImage: UIImage?
     @State private var darkImage: UIImage?
+    @State private var lightFailed = false
+    @State private var darkFailed = false
+    @State private var requestedDark = false
+
+    private var darkPreviewAsset: RemoteAsset? {
+        lightFailed || (requestedDark && lightImage != nil) ? dark : nil
+    }
 
     var body: some View {
         Rectangle().fill(.quaternary)
@@ -475,22 +486,43 @@ private struct CarWallpaperPairPreview: View {
                             frame(darkImage, size: geometry.size)
                                 .opacity(showDark ? 1 : 0)
                         }
+                        if lightFailed && darkFailed {
+                            Text("缩略图暂时无法加载")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .frame(width: geometry.size.width, height: geometry.size.height)
                 }
             }
             .clipped()
             .accessibilityHidden(true)
+            .onAppear { if showDark { requestedDark = true } }
+            .onChange(of: showDark) { if $0 { requestedDark = true } }
             .task(id: light) {
-                let item = CatalogItem(id: light.id, title: light.title, remote: light)
-                let image = await CatalogLibrary.thumbnail(item)
-                if !Task.isCancelled { lightImage = image }
+                lightFailed = false
+                let image = await preview(light)
+                if !Task.isCancelled {
+                    lightImage = image
+                    lightFailed = image == nil
+                }
             }
-            .task(id: dark) {
-                let item = CatalogItem(id: dark.id, title: dark.title, remote: dark)
-                let image = await CatalogLibrary.thumbnail(item)
-                if !Task.isCancelled { darkImage = image }
+            .task(id: darkPreviewAsset) {
+                guard let asset = darkPreviewAsset else { return }
+                darkFailed = false
+                let image = await preview(asset)
+                if !Task.isCancelled {
+                    darkImage = image
+                    darkFailed = image == nil
+                }
             }
+    }
+
+    private func preview(_ asset: RemoteAsset) async -> UIImage? {
+        let item = CatalogItem(id: asset.id, title: asset.title, remote: asset)
+        if let image = await CatalogLibrary.thumbnail(item, timeout: 12) { return image }
+        do { try await Task.sleep(nanoseconds: 450_000_000) } catch { return nil }
+        return await CatalogLibrary.thumbnail(item, timeout: 12)
     }
 
     private func frame(_ image: UIImage, size: CGSize) -> some View {
